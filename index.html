@@ -52,6 +52,14 @@
      which shows up as odd shadow/vignette artifacts at the screen edge when
      the page is scrolled/rubber-banded horizontally. */
   html, body { overflow-x: hidden; }
+  /* "clip" cuts off sideways overflow without making the page its own
+     scroll box, so the sticky top bars below keep working. */
+  @supports (overflow-x: clip) { html, body { overflow-x: clip; } }
+  /* Sticky top: the status bar, the page tabs and each page's back-bar stay
+     in view while scrolling (tops measured in updateStickyTops()). */
+  #sync-bar { position: -webkit-sticky; position: sticky; top: 0; z-index: 62; }
+  #view-tabs { position: -webkit-sticky; position: sticky; top: var(--sticky-tabs-top, 0px); z-index: 61; }
+  .view-bar { position: -webkit-sticky; position: sticky; top: var(--sticky-bar-top, 0px); z-index: 60; }
   body { background: var(--bg); font-family: 'DM Sans', sans-serif; font-weight: 400; color: var(--ink); min-height: 100vh; letter-spacing: 0.01em; font-size: 16px; }
 
   /* -- HEADER -- */
@@ -882,9 +890,11 @@
   .crm-table th:nth-child(2), .crm-table td:nth-child(2) { width: 150px; white-space: normal; }
   .crm-table th:nth-child(3), .crm-table td:nth-child(3) { width: 70px; }
   .crm-table th:nth-child(4), .crm-table td:nth-child(4) { width: 150px; }
-  .crm-table th:nth-child(5), .crm-table td:nth-child(5) { width: 170px; }
+  .crm-table th:nth-child(5), .crm-table td:nth-child(5) { width: 190px; white-space: normal; }
+  /* long emails, addresses and notes wrap inside their own column */
+  .crm-table td { overflow-wrap: anywhere; word-break: break-word; }
   .crm-table th:nth-child(6), .crm-table td:nth-child(6) { width: 170px; }
-  .crm-table th:nth-child(7), .crm-table td:nth-child(7) { width: 70px; }
+  .crm-table th:nth-child(7), .crm-table td:nth-child(7) { width: 95px; }
   .crm-table th:nth-child(8), .crm-table td:nth-child(8) { width: 75px; }
   .crm-table th:nth-child(9), .crm-table td:nth-child(9) { width: 110px; }
   .crm-table th:nth-child(10), .crm-table td:nth-child(10) { width: 120px; }
@@ -1681,7 +1691,7 @@
   .sc-total { margin-top: 16px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); line-height: 1.8; font-size: 0.92rem; }
   #view-sales td.crm-paid-cell { white-space: nowrap; }
   #view-sales .paid-pill { white-space: nowrap; }
-  .crm-gift-sub { font-size: 0.75rem; color: var(--ink-faint); margin-top: 2px; white-space: nowrap; }
+  .crm-gift-sub { font-size: 0.75rem; color: var(--ink-faint); margin-top: 2px; white-space: normal; line-height: 1.25; }
   #view-sales .sales-stat-btn { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; -webkit-justify-content: flex-end; justify-content: flex-end; background: none; border: none; box-shadow: none; }
   .sales-table.gifts-table { min-width: 900px; width: 900px; width: max(900px, 100%); }
   .sales-table.gifts-table th:nth-child(1), .sales-table.gifts-table td:nth-child(1) { width: 120px; }
@@ -5601,10 +5611,22 @@ function goBack() {
 // cover it there), shown on every other page, active tab highlighted to
 // match whatever showView() just switched to. A page with no matching tab
 // (e.g. the set-aside Analytics view) just leaves every tab unhighlighted.
+function updateStickyTops() {
+  var sb = document.getElementById('sync-bar'), tb = document.getElementById('view-tabs');
+  var h1 = (sb && sb.style.display !== 'none') ? sb.offsetHeight : 0;
+  var h2 = (tb && tb.style.display !== 'none') ? tb.offsetHeight : 0;
+  document.documentElement.style.setProperty('--sticky-tabs-top', h1 + 'px');
+  document.documentElement.style.setProperty('--sticky-bar-top', (h1 + h2) + 'px');
+}
+window.addEventListener('resize', function () { updateStickyTops(); });
 function updateViewTabs(v) {
   var tabs = document.getElementById('view-tabs');
   if (!tabs) return;
   tabs.style.display = (v === 'home') ? 'none' : 'flex';
+  // The big toka logo only on Home; other pages start straight with the tabs.
+  var hd = document.getElementById('main-header');
+  if (hd && document.getElementById('sync-bar').style.display !== 'none') hd.style.display = (v === 'home') ? '' : 'none';
+  updateStickyTops();
   var btns = tabs.querySelectorAll('.view-tab');
   for (var i = 0; i < btns.length; i++) {
     if (btns[i].getAttribute('data-view') === v) btns[i].classList.add('active');
@@ -9663,7 +9685,7 @@ function renderSales() {
   }
   var h = crmDiscountNudgeHtml() + crmNudgeHtml();
   syncSalesBar();
-  if (salesTab === 'customers') h += '<div class="sec-title">Customers</div>';
+  if (salesTab === 'customers') h += '<div class="crm-tabs"><span class="crm-tab active">Customers</span></div>';
   else h += '<div class="crm-tabs">'
     + '<button type="button" class="crm-tab' + (salesTab === 'orders' ? ' active' : '') + '" onclick="setSalesTab(\'orders\')">Orders</button>'
     + '<button type="button" class="crm-tab' + (salesTab === 'gifts' ? ' active' : '') + '" onclick="setSalesTab(\'gifts\')">Complimentary</button>'
@@ -9893,7 +9915,7 @@ function crmCustomersHtml() {
       + cellEd(esc(c.phone ? fmtPhone(c.phone) : '—'), { type: 'customer', uid: c.id, field: 'phone', cls: 'mono' })
       + cellEd(esc(c.email || '—'), { type: 'customer', uid: c.id, field: 'email' })
       + cellEd('<div class="clip-inner muted">' + esc([c.address, c.area].filter(Boolean).join(' · ') || '—') + '</div>', { type: 'customer', uid: c.id, field: 'address', cls: 'notes-cell' })
-      + '<td class="mono">' + ins.n + (ins.giftN ? '<div class="crm-gift-sub" title="' + fmtNum(ins.giftBottles) + ' bottles">+ ' + ins.giftN + ' complimentary</div>' : '') + '</td>'
+      + '<td class="mono">' + ins.n + (ins.giftN ? '<div class="crm-gift-sub" title="' + ins.giftN + ' free (complimentary or sample) · ' + fmtNum(ins.giftBottles) + ' bottles">+ ' + ins.giftN + ' free</div>' : '') + '</td>'
       + '<td class="mono">' + fmtNum(ins.bottles) + '</td>'
       + '<td class="mono' + (ins.unpaid > 0 ? ' crm-unpaid-val' : '') + '"' + (ins.unpaid > 0 ? ' title="' + saleMoney(ins.unpaid) + ' still unpaid"' : '') + '>' + saleMoney(ins.spent) + '</td>'
       + '<td class="mono">' + (ins.last ? esc(fmtDate(ins.last)) : '—') + '</td>'

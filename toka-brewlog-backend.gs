@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '69 (samples: no invoice number)';
+var VERSION = '70 (phone numbers stored as text)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -724,7 +724,25 @@ function nextInvoiceNo_(dateIso, existing) {
   return 'TOKA-' + year + '-' + n;
 }
 
+// A phone like "+961 3 123 456" typed into a cell is read by Sheets as a
+// formula (=+961 3 123 456) and shows #ERROR!. Phones are written as text
+// (leading apostrophe), and cells that already turned into such a formula
+// are turned back into the number as text.
+function phoneText_(p) {
+  p = String(p == null ? '' : p).trim();
+  return /^[+=\-]/.test(p) ? "'" + p : p;
+}
+function fixCustomerPhones_() {
+  var sh = getCustomersSheet_(), map = headerMap_(sh), n = sh.getLastRow();
+  if (n < 2 || map.phone == null) return;
+  var rng = sh.getRange(2, map.phone + 1, n - 1, 1), f = rng.getFormulas();
+  f.forEach(function (r, i) {
+    var m = /^=\s*(\+[\d\s()+\-]+)$/.exec(String(r[0] || ''));
+    if (m) sh.getRange(i + 2, map.phone + 1).setValue("'" + m[1].trim());
+  });
+}
 function readAllCustomers_() {
+  try { fixCustomerPhones_(); } catch (phoneErr) {}
   return readSheetObjects_(getCustomersSheet_(), 'customer_pk').map(function (c) {
     return {
       id: String(c.customer_pk), name: String(c.name || ''), alias: String(c.alias || ''), type: String(c.type || 'b2c').toLowerCase(),
@@ -754,7 +772,7 @@ function readAllOrders_() {
   });
 }
 function customerRow_(c) {
-  return { customer_pk: c.id, name: c.name || '', alias: c.alias || '', type: String(c.type || 'b2c').toLowerCase(), contact_person: c.contact || '', phone: c.phone || '',
+  return { customer_pk: c.id, name: c.name || '', alias: c.alias || '', type: String(c.type || 'b2c').toLowerCase(), contact_person: c.contact || '', phone: phoneText_(c.phone),
     email: c.email || '', address: c.address || '', area: c.area || '', reorder_days: (c.reorderDays == null ? '' : c.reorderDays), notes: c.notes || '',
     created_date: c.created || ymd_(new Date()), reached_out: c.reachedOut || '' };
 }
