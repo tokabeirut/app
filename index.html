@@ -6691,6 +6691,7 @@ function loadBottles(cb) {
   api({ action: 'getBottles' }, function (err, res) {
     if (err || !res || !res.ok) { if (cb) cb(err || new Error('load failed')); return; }
     bottles = res.bottles || [];
+    applyAutoArchive();
     renderBottles();
     try { bivSyncBottlingFlavours(); } catch (e) {}
     if (cb) cb(null);
@@ -8398,12 +8399,12 @@ function bottleRowHtml(b, newDate, groupUid, groupOpen) {
   var u = esc(b.uid);
   var qty = parseFloat(b.count); if (isNaN(qty)) qty = 1;
   var lineageBtn = '<button class="edit-btn trace-btn" title="Where it comes from" onclick="openTraceCard(\'' + u + '\')">\u24D8</button>';
-  var actions = b.archived
-    ? lineageBtn + '<button class="edit-btn" title="Edit" onclick="openBottleEdit(\'' + u + '\')">\u270E</button>'
-      + '<button class="icon-btn" title="Restore" onclick="setBottleArchived(\'' + u + '\', false)">' + archiveIconSvg(true) + '</button>'
-      + '<button class="del-btn" title="Delete" onclick="deleteBottle(\'' + u + '\')">&times;</button>'
-    : lineageBtn + '<button class="edit-btn" title="Edit" onclick="openBottleEdit(\'' + u + '\')">\u270E</button>'
-      + '<button class="icon-btn" title="Archive" onclick="setBottleArchived(\'' + u + '\', true)">' + archiveIconSvg(false) + '</button>'
+  // Bottlings the app archives itself (see applyAutoArchive) get no archive switch.
+  var arcBtn = b.autoArchive ? ''
+    : b.archived ? '<button class="icon-btn" title="Restore" onclick="setBottleArchived(\'' + u + '\', false)">' + archiveIconSvg(true) + '</button>'
+    : '<button class="icon-btn" title="Archive" onclick="setBottleArchived(\'' + u + '\', true)">' + archiveIconSvg(false) + '</button>';
+  var actions = lineageBtn + '<button class="edit-btn" title="Edit" onclick="openBottleEdit(\'' + u + '\')">\u270E</button>'
+      + arcBtn
       + '<button class="del-btn" title="Delete" onclick="deleteBottle(\'' + u + '\')">&times;</button>';
   var clsList = [];
   if (newDate) clsList.push('date-start');
@@ -10598,6 +10599,7 @@ function loadBottleInventory(cb) {
   api({ action: 'getBottleInventory' }, function (err, res) {
     if (err || !res || !res.ok) { if (cb) cb(err || new Error('load failed')); return; }
     bottleInventory = normInvRows(res.bottleInventory);
+    if (applyAutoArchive() && typeof renderBottles === 'function') renderBottles();
     if (typeof renderBottleInventory === 'function') renderBottleInventory();
     if (cb) cb(null);
   });
@@ -10828,6 +10830,33 @@ function bivFifoText(e) {
   var a = bivFifoAlloc[e.id];
   if (!a || !a.length) return '';
   return a.map(function (x) { return bivBottlingRefName(x[0]) + (a.length > 1 ? ' ×' + fmtNum(x[1]) : ''); }).join(' + ');
+}
+/* Bottlings from 12 Aug 2026 on archive themselves: a bottling is archived
+   exactly when none of its bottles are left in Bottle inventory (all sold,
+   consumed or given as samples/complimentary) and active again as long as
+   some are left. Worked out on load, not stored. Bottlings before that date,
+   and ones without inventory lines (e.g. 500 ml or 1 L), keep their manual
+   archive switch. b.autoArchive marks the ones the app decides. */
+var AUTO_ARCHIVE_FROM = '2026-08-12';
+function applyAutoArchive() {
+  if (!bottles || !bottles.length || !bottleInventory || !bottleInventory.length) return false;
+  var gl; try { gl = bivBottlings(); } catch (e) { return false; }
+  var changed = false;
+  bottles.forEach(function (b) {
+    delete b.autoArchive;
+    if (String(b.bottlingDate || '') < AUTO_ARCHIVE_FROM || !b.bottleId) return;
+    var made = 0, left = 0, hit = false;
+    gl.forEach(function (g) {
+      if (String(g.date) !== String(b.bottlingDate) || g.ids.indexOf(b.bottleId) === -1) return;
+      hit = true;
+      Object.keys(g.made).forEach(function (sz) { made += g.made[sz] || 0; left += Math.max(0, g.left[sz] || 0); });
+    });
+    if (!hit || made <= 0) return;
+    b.autoArchive = true;
+    var arc = left <= 0;
+    if (!!b.archived !== arc) { b.archived = arc; changed = true; }
+  });
+  return changed;
 }
 function bivBottlings() {
   var groups = {}, order = [];
