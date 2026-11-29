@@ -1961,8 +1961,8 @@
     <button class="back-link" onclick="goBack()">&larr; back</button>
     <div class="crm-bar-btns">
       <button class="btn-ghost" id="shopify-sync-btn" onclick="syncShopify()" title="Check the Shopify order emails and Veloz emails now (this also happens by itself every 15 minutes)">sync email</button>
-      <button class="btn-ghost" onclick="openCustomerDrawer()">+ new customer</button>
-      <button class="btn-primary" onclick="openOrderDrawer()">+ new order</button>
+      <button class="btn-ghost" id="sales-customers-btn" onclick="toggleSalesCustomers()">customers</button>
+      <button class="btn-primary" id="sales-new-btn" onclick="salesNewClick()">+ new order</button>
     </div>
   </div>
   <div class="content-head sales-head">
@@ -2016,7 +2016,7 @@
       <input type="date" id="o-date" onchange="applyAllLinePrices(); updateOrderTotal();" />
     </div>
     <div class="form-group">
-      <label>Customer</label>
+      <label id="o-customer-label">Customer</label>
       <input type="text" id="o-customer" list="crm-customer-list" placeholder="pick a customer or type a new name" autocomplete="off" oninput="onOrderCustomerInput()" />
       <div class="hint" id="o-customer-hint"></div>
     </div>
@@ -2041,7 +2041,13 @@
       <div class="sale-total-line">Total <strong id="o-total">$ 0.00</strong></div>
     </div>
     <div class="form-group">
-      <label class="sale-paid-label"><input type="checkbox" id="o-comp" class="task-check" onchange="onOrderCompChange()" /> <span>Complimentary</span></label>
+      <label for="o-kind">Type</label>
+      <select id="o-kind" onchange="onOrderKindChange()">
+        <option value="order">order (paid)</option>
+        <option value="complimentary">complimentary (gift to a client)</option>
+        <option value="sample">sample (prospect, tasting or event)</option>
+      </select>
+      <input type="checkbox" id="o-comp" style="display:none" />
     </div>
     <div class="form-group" id="o-paid-group">
       <label class="sale-paid-label"><input type="checkbox" id="o-paid" class="task-check" onchange="onOrderPaidChange()" /> <span>Paid</span></label>
@@ -9413,6 +9419,24 @@ function ordersForPeriod(period) {
 }
 function setSalesPeriod(p) { salesPeriod = p; renderSales(); }
 function setSalesTab(t) { salesTab = t; renderSales(); }
+// Customers sit behind a button at the top; the tabs are only about bottles
+// going out (orders, complimentary, samples).
+var salesLastBottleTab = 'orders';
+function toggleSalesCustomers() {
+  if (salesTab === 'customers') setSalesTab(salesLastBottleTab || 'orders');
+  else { salesLastBottleTab = salesTab; setSalesTab('customers'); }
+}
+function salesNewClick() {
+  if (salesTab === 'customers') openCustomerDrawer();
+  else if (salesTab === 'gifts') openGiftDrawer();
+  else if (salesTab === 'samples') openSampleDrawer();
+  else openOrderDrawer();
+}
+function syncSalesBar() {
+  var nb = document.getElementById('sales-new-btn'), cb = document.getElementById('sales-customers-btn');
+  if (nb) nb.textContent = salesTab === 'customers' ? '+ new customer' : salesTab === 'gifts' ? '+ new complimentary' : salesTab === 'samples' ? '+ new sample' : '+ new order';
+  if (cb) { cb.textContent = salesTab === 'customers' ? '\u2190 orders' : 'customers'; cb.classList.toggle('active', salesTab === 'customers'); }
+}
 // B2C price per bottle for n bottles of one size on an order: as many
 // bundles as fit (Bottle math bundle, e.g. 4 × 750 ml for $40), the rest at
 // the single-bottle price (top of the B2C range). Flavours can be mixed in
@@ -9619,7 +9643,7 @@ function setSalesQuery(v) {
   if (el) el.innerHTML = salesTabBodyHtml();
 }
 function salesTabBodyHtml() {
-  return salesTab === 'customers' ? crmCustomersHtml() : salesTab === 'gifts' ? crmGiftsHtml() : crmOrdersHtml();
+  return salesTab === 'customers' ? crmCustomersHtml() : salesTab === 'gifts' ? crmGiftsHtml() : salesTab === 'samples' ? crmGiftsHtml('sample') : crmOrdersHtml();
 }
 function orderSearchHit(o) {
   var c = customerForOrder(o);
@@ -9638,10 +9662,12 @@ function renderSales() {
     sub.textContent = orders.length ? '' : 'No orders yet — add the first one with “+ new order”.';
   }
   var h = crmDiscountNudgeHtml() + crmNudgeHtml();
-  h += '<div class="crm-tabs">'
+  syncSalesBar();
+  if (salesTab === 'customers') h += '<div class="sec-title">Customers</div>';
+  else h += '<div class="crm-tabs">'
     + '<button type="button" class="crm-tab' + (salesTab === 'orders' ? ' active' : '') + '" onclick="setSalesTab(\'orders\')">Orders</button>'
-    + '<button type="button" class="crm-tab' + (salesTab === 'customers' ? ' active' : '') + '" onclick="setSalesTab(\'customers\')">Customers</button>'
     + '<button type="button" class="crm-tab' + (salesTab === 'gifts' ? ' active' : '') + '" onclick="setSalesTab(\'gifts\')">Complimentary</button>'
+    + '<button type="button" class="crm-tab' + (salesTab === 'samples' ? ' active' : '') + '" onclick="setSalesTab(\'samples\')">Samples</button>'
     + '</div>';
   h += searchBoxHtml('sales-search', salesQuery, 'setSalesQuery', salesTab === 'customers' ? 'search customers: name, phone, area…' : 'search orders: customer, invoice, items, notes…');
   h += '<div id="sales-tab-body">' + salesTabBodyHtml() + '</div>';
@@ -9775,8 +9801,12 @@ function crmOrdersHtml() {
 // kept out of the orders table and the sales figures. Same period chips.
 // Complimentary tab: free bottles for existing clients (a gesture, a bottle
 // that wasn't good…), kept out of the orders table and the sales figures.
-function crmGiftsHtml() {
-  var list = ordersForPeriod(salesPeriod).filter(function (o) { return o.complimentary && orderSearchHit(o); });
+// Samples tab (kind 'sample'): free bottles for people who aren't clients
+// (yet): a café trying toka, a tasting or event. Same table, own figures.
+function isSampleOrder(o) { return !!(o && o.complimentary && o.freeKind === 'sample'); }
+function crmGiftsHtml(kind) {
+  var samples = kind === 'sample';
+  var list = ordersForPeriod(salesPeriod).filter(function (o) { return o.complimentary && isSampleOrder(o) === samples && orderSearchHit(o); });
   var n375 = 0, n750 = 0, people = {};
   list.forEach(function (o) {
     (o.lines || []).forEach(function (l) { var q = parseFloat(l.qty) || 0; if (String(l.size) === '375') n375 += q; else if (String(l.size) === '750') n750 += q; });
@@ -9790,11 +9820,11 @@ function crmGiftsHtml() {
     + '<div class="sales-stat"><div class="sales-stat-label">Bottles</div><div class="sales-stat-val">' + fmtNum(n375 + n750) + '</div>'
     + '<div class="sales-stat-note">' + fmtNum(n750) + ' × 750 ml · ' + fmtNum(n375) + ' × 375 ml</div></div>'
     + '<div class="sales-stat"><div class="sales-stat-label">Times given</div><div class="sales-stat-val">' + list.length + '</div>'
-    + '<div class="sales-stat-note">to ' + np + ' client' + (np === 1 ? '' : 's') + '</div></div>'
+    + '<div class="sales-stat-note">to ' + np + (samples ? (np === 1 ? ' prospect or event' : ' prospects or events') : ' client' + (np === 1 ? '' : 's')) + '</div></div>'
     + '</div>';
-  if (!list.length) return h + '<div class="sales-empty">Nothing given in this period.</div>';
+  if (!list.length) return h + '<div class="sales-empty">' + (samples ? 'No samples in this period.' : 'Nothing given in this period.') + '</div>';
   h += '<div class="table-wrap"><div class="table-scroll"><table class="sales-table gifts-table"><thead><tr>'
-    + '<th>Date</th><th>Client</th><th>Items</th><th>Bottles</th><th>Note</th><th></th>'
+    + '<th>Date</th><th>' + (samples ? 'For' : 'Client') + '</th><th>Items</th><th>Bottles</th><th>Note</th><th></th>'
     + '</tr></thead><tbody>';
   list.forEach(function (o) {
     var c = customerForOrder(o);
@@ -9812,9 +9842,36 @@ function crmGiftsHtml() {
 }
 function openGiftDrawer() {
   openOrderDrawer();
-  var cb = document.getElementById('o-comp');
-  if (cb && !cb.checked) { cb.checked = true; onOrderCompChange(); }
+  setOrderKind('complimentary');
   document.getElementById('order-title').textContent = 'New complimentary';
+}
+function openSampleDrawer() {
+  openOrderDrawer();
+  setOrderKind('sample');
+  document.getElementById('order-title').textContent = 'New sample';
+}
+// The order drawer's type: a paid order, complimentary (gift to a client)
+// or sample (a prospect, tasting or event). The hidden o-comp box stays the
+// "free" switch the rest of the drawer reads.
+function orderKind() { var el = document.getElementById('o-kind'); return el ? el.value : 'order'; }
+function setOrderKind(k) {
+  var el = document.getElementById('o-kind'); if (el) el.value = k || 'order';
+  onOrderKindChange();
+}
+// Samples have no invoice number: hide the number and its hint.
+function syncOrderInvoiceUi() {
+  var smp = orderKind() === 'sample', h = document.getElementById('o-invoice-hint'), g = document.getElementById('o-invoice-group');
+  if (h) h.style.display = (editingOrderId || smp) ? 'none' : '';
+  if (g) g.style.display = (editingOrderId && !smp) ? '' : 'none';
+}
+function onOrderKindChange() {
+  syncOrderInvoiceUi();
+  var k = orderKind(), cb = document.getElementById('o-comp');
+  if (cb) cb.checked = k !== 'order';
+  var lab = document.getElementById('o-customer-label'), inp = document.getElementById('o-customer');
+  if (lab) lab.textContent = k === 'sample' ? 'For (prospect or event)' : 'Customer';
+  if (inp) inp.placeholder = k === 'sample' ? 'a café, a person, or an event like \u201cMeat the Fish tasting\u201d' : 'pick a customer or type a new name';
+  onOrderCompChange();
 }
 function crmInvoiceIcon() {
   return '<svg class="arch-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5"></path><path d="M9 13h6M9 17h4"></path></svg>';
@@ -9902,9 +9959,9 @@ function orderB2bWindow() {
   return b2bWindow(c, val('o-date'), editingOrderId, !!(ex && ex.checked));
 }
 function isOrderComp() { var el = document.getElementById('o-comp'); return !!(el && el.checked); }
-// Complimentary orders are free bottles for existing clients. (Samples for
-// prospects are not entered here but as "consumed" in Bottle inventory.)
-function freeKind(o) { return o && o.complimentary ? 'complimentary' : ''; }
+// Complimentary orders are free bottles: freeKind "complimentary" (a gift
+// to an existing client) or "sample" (a prospect, a tasting or an event).
+function freeKind(o) { return o && o.complimentary ? (o.freeKind === 'sample' ? 'sample' : 'complimentary') : ''; }
 // Complimentary order = a gift: free, every price 0, nothing to pay. The
 // bottles leave stock as "consumed" (backend), and it is listed under the
 // Gifts tab instead of Orders, outside the sales figures, the 30-day volume
@@ -10023,7 +10080,7 @@ function openOrderDrawer(id) {
   var o = id ? findOrder(id) : null;
   editingOrderId = o ? o.id : null;
   refreshCrmDatalists();
-  document.getElementById('order-title').textContent = o ? (o.complimentary ? 'Edit complimentary' : 'Edit order ' + (o.invoiceNo || '')) : 'New order';
+  document.getElementById('order-title').textContent = o ? (isSampleOrder(o) ? 'Edit sample' : o.complimentary ? 'Edit complimentary' : 'Edit order ' + (o.invoiceNo || '')) : 'New order';
   document.getElementById('order-save-btn').textContent = o ? 'Update order' : 'Save order';
   document.getElementById('o-date').value = o ? (o.date || todayISO()) : todayISO();
   document.getElementById('o-customer').value = o ? (customerDisplayName(customerForOrder(o)) || o.customerName || '') : '';
@@ -10031,8 +10088,10 @@ function openOrderDrawer(id) {
   document.getElementById('o-paid').checked = o ? !!o.paid : true;
   document.getElementById('o-paid-date').value = (o && o.paid) ? (o.paidDate || '') : '';
   onOrderPaidChange();
+  document.getElementById('o-kind').value = isSampleOrder(o) ? 'sample' : (o && o.complimentary) ? 'complimentary' : 'order';
   document.getElementById('o-comp').checked = !!(o && o.complimentary);
   document.getElementById('o-paid-group').style.display = (o && o.complimentary) ? 'none' : '';
+  onOrderKindChange();
   document.getElementById('o-notes').value = o ? (o.notes || '') : '';
   document.getElementById('o-delivery').value = (o && (o.delivery === 'pickup' || o.delivery === 'delivery')) ? o.delivery : (o && o.delivery ? 'delivery' : '');
   document.getElementById('o-fee').value = (o && orderDeliveryFee(o)) ? orderDeliveryFee(o) : '';
@@ -10047,8 +10106,7 @@ function openOrderDrawer(id) {
   // New orders get their number automatically; an existing order's number
   // can be changed here (its lines and "sold" inventory rows follow on save).
   document.getElementById('o-invoice-hint').textContent = o ? '' : 'The invoice number is given automatically when you save.';
-  document.getElementById('o-invoice-hint').style.display = o ? 'none' : '';
-  document.getElementById('o-invoice-group').style.display = o ? '' : 'none';
+  syncOrderInvoiceUi();
   document.getElementById('o-invoice').value = o ? (o.invoiceNo || '') : '';
   document.getElementById('o-customer-hint').textContent = '';
   document.getElementById('o-lines').innerHTML = '';
@@ -10151,27 +10209,30 @@ function saveOrder() {
   var lines = readOrderLines();
   var name = val('o-customer').trim();
   if (!date) { alert('Please set a date.'); return; }
-  if (!name) { alert('Please enter the customer.'); return; }
+  if (!name) { alert(orderKind() === 'sample' ? 'Please enter who or what the sample was for.' : 'Please enter the customer.'); return; }
   if (!lines.some(function (l) { return l.qty > 0; })) { alert('Add at least one line with a quantity.'); return; }
   var c = customerByName(name), newCustomer = null;   // matches a name or an alias
-  if (!c) {
+  // A sample for someone who isn't a customer (an event, a café trying toka)
+  // keeps just the name: no customer is made for it.
+  var sampleNoCustomer = !c && orderKind() === 'sample';
+  if (!c && !sampleNoCustomer) {
     newCustomer = { id: crmId('cus'), name: name, alias: '', type: val('o-channel'), contact: '', phone: '', email: '', address: '', area: '', reorderDays: '', notes: '', created: date };
     customers.push(newCustomer);
     c = newCustomer;
   }
   var prev = editingOrderId ? findOrder(editingOrderId) : null;
-  var invNo = prev ? (val('o-invoice').trim() || prev.invoiceNo) : '';
+  var invNo = orderKind() === 'sample' ? '' : prev ? (val('o-invoice').trim() || prev.invoiceNo) : '';   // samples have no invoice number
   if (prev && invNo !== prev.invoiceNo && orders.some(function (x) { return String(x.id) !== String(prev.id) && String(x.invoiceNo).toLowerCase() === invNo.toLowerCase(); })) {
     alert('Invoice number ' + invNo + ' is already used by another order.'); return;
   }
   var o = {
     id: prev ? prev.id : crmId('ord'),
     invoiceNo: invNo,
-    date: date, customerId: c.id, customerName: c.name,
+    date: date, customerId: c ? c.id : '', customerName: c ? c.name : name,
     channel: val('o-channel'),
     paid: isOrderComp() ? true : document.getElementById('o-paid').checked,
     complimentary: isOrderComp(),
-    freeKind: isOrderComp() ? 'complimentary' : '',
+    freeKind: orderKind() === 'sample' ? 'sample' : isOrderComp() ? 'complimentary' : '',
     paidDate: isOrderComp() ? (prev ? (prev.paidDate || '') : '') : (document.getElementById('o-paid').checked ? (val('o-paid-date') || todayISO()) : ''),
     deductStock: true,   // an order's bottles always leave Bottle inventory
     notes: val('o-notes').trim(),
@@ -11117,8 +11178,9 @@ function renameBaseBrewRows() {
   bottleInventory.forEach(function (e) {
     if ((e.stage !== 'sold' && e.stage !== 'consumed') || !e.orderId || typeof findOrder !== 'function') return;
     var o = findOrder(e.orderId);
-    if (!o || !o.invoiceNo) return;
-    var want = (e.stage === 'consumed' ? (freeKind(o) === 'sample' ? 'sample: ' : 'complimentary: ') : 'sold: ') + o.invoiceNo + (orderCustomerName(o) ? ' · ' + orderCustomerName(o) : '');
+    if (!o || (!o.invoiceNo && !isSampleOrder(o))) return;
+    var who = orderCustomerName(o);
+    var want = (e.stage === 'consumed' ? (freeKind(o) === 'sample' ? 'sample: ' : 'complimentary: ') : 'sold: ') + (o.invoiceNo ? o.invoiceNo + (who ? ' · ' + who : '') : who);
     if (String(e.notes || '') !== want && /^(sold|complimentary|sample): /i.test(String(e.notes || ''))) { e.notes = want; if (todo.indexOf(e) === -1) todo.push(e); }
   });
   if (!todo.length) return;

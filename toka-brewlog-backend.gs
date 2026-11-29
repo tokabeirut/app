@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '68 (each save carried out once: reqId)';
+var VERSION = '69 (samples: no invoice number)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -778,7 +778,10 @@ function saveOrder_(o, customer) {
     if (customer && customer.id) upsertCustomer_(customer);
     var osh = getOrdersSheet_(), omap = headerMap_(osh), on = osh.getLastColumn();
     if (!o.id) o.id = Utilities.getUuid();
-    if (!o.invoiceNo) {
+    // Samples (free bottles for prospects, tastings, events) have no invoice number.
+    var isSample = !!o.complimentary && o.freeKind === 'sample';
+    if (isSample) o.invoiceNo = '';
+    else if (!o.invoiceNo) {
       var existing = readSheetObjects_(osh, 'order_pk').map(function (x) { return x.invoice_no; });
       o.invoiceNo = nextInvoiceNo_(o.date, existing);
     }
@@ -802,7 +805,7 @@ function saveOrder_(o, customer) {
       var irows = (o.lines || []).filter(function (l) { return parseFloat(l.qty) > 0; }).map(function (l) {
         // Complimentary bottles were given away, not sold: they leave the stock as 'consumed'.
         return buildBottleInvRow_({ id: Utilities.getUuid(), stage: o.complimentary ? 'consumed' : 'sold', date: o.date || '', size: invSizeLabel_(l.size), flavour: l.flavour || '',
-          bottling: l.bottling || '', qty: -Math.abs(parseFloat(l.qty) || 0), notes: (o.complimentary ? (o.freeKind === 'sample' ? 'sample: ' : 'complimentary: ') : 'sold: ') + o.invoiceNo + ((o.customerLabel || o.customerName) ? ' · ' + (o.customerLabel || o.customerName) : ''), auto: true, orderId: o.id }, inN, imap);
+          bottling: l.bottling || '', qty: -Math.abs(parseFloat(l.qty) || 0), notes: (o.complimentary ? (o.freeKind === 'sample' ? 'sample: ' : 'complimentary: ') : 'sold: ') + (o.invoiceNo ? o.invoiceNo + ((o.customerLabel || o.customerName) ? ' · ' + (o.customerLabel || o.customerName) : '') : (o.customerLabel || o.customerName || '')), auto: true, orderId: o.id }, inN, imap);
       });
       if (irows.length) ish.getRange(ish.getLastRow() + 1, 1, irows.length, inN).setValues(irows);
     }
