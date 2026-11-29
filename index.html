@@ -10737,7 +10737,7 @@ function bivStatSubRowHtml(label, sizes, map, tipFn) {
 }
 // The flavours we sell right now. "Filled bottles at atelier" and the
 // order form only show these; other flavours (trials) stay in the log.
-var SELL_FLAVOURS = ['cardamom sumac'];
+var SELL_FLAVOURS = ['cardamom sumac', 'orangeblossom'];   // green amber, levant bloom
 function isSellFlavour(f) { return SELL_FLAVOURS.indexOf(String(f || '').trim().toLowerCase()) >= 0; }
 function bivKpisHtml() {
   var b = bivBalances();
@@ -11046,7 +11046,7 @@ function bivFlavourOptsString(current) {
     if (e.stage === 'filled' || e.stage === 'sold' || e.stage === 'consumed') stock[e.flavour] = (stock[e.flavour] || 0) + (e.stage === 'filled' ? 1 : -1) * Math.abs(parseFloat(e.qty) || 0);
   });
   Object.keys(stock).forEach(function (f) { if (stock[f] > 0) rest.push(f); });
-  ['cardamom sumac', 'sumac'].forEach(add);
+  ["cardamom sumac", "orangeblossom", "sumac"].forEach(add);
   rest.sort(function (a, c) { return a.localeCompare(c); }).forEach(add);
   if (current) add(current);
   return list.filter(function (f) { return f.indexOf(',') === -1 && f.indexOf(':') === -1; })
@@ -11094,6 +11094,7 @@ function bivActiveFlavours() {
   var seen = {}, out = [];
   function add(f) { f = String(f || '').trim(); var k = f.toLowerCase(); if (f && !seen[k]) { seen[k] = 1; out.push(f); } }
   add('cardamom sumac');
+  add('orangeblossom');
   var rest = [];
   bottles.forEach(function (b) {
     if (b.archived) return;
@@ -11227,7 +11228,7 @@ function bivKnownSpices() {
 // invoices, bottle inventory, order picker) shows the product name; the
 // brewing side and the sheet keep the spices ("cardamom sumac"), and bottle
 // IDs keep their spice letters (CS).
-var PRODUCT_NAMES = { 'cardamom sumac': 'green amber' };
+var PRODUCT_NAMES = { 'cardamom sumac': 'green amber', 'orangeblossom': 'levant bloom', 'orange blossom': 'levant bloom' };
 function productName(fl) {
   var k = String(fl || '').trim().toLowerCase();
   return PRODUCT_NAMES[k] || bivFlavourDisplay(fl);
@@ -11316,8 +11317,9 @@ function bivSizeRank(size) {
 function bivFlavourRank(flavour) {
   var f = String(flavour || '').toLowerCase();
   if (f === 'cardamom sumac') return 0;
-  if (f === 'sumac') return 1;
-  return 2;
+  if (f === 'orangeblossom' || f === 'orange blossom') return 1;
+  if (f === 'sumac') return 2;
+  return 3;
 }
 // Lifecycle-stage rank for sorting: displayed with the most "finished"
 // stage on top — Consumed above Filled above Atelier above Depot (Other,

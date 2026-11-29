@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '70 (phone numbers stored as text)';
+var VERSION = '71 (levant bloom = orange blossom)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -881,6 +881,7 @@ function shopifySize_(t) {
 function shopifyFlavour_(t) {
   t = String(t || '').toLowerCase();
   if (/green\s*amber|cardamom|sumac/.test(t)) return 'cardamom sumac';   // "green amber" is its name in the shop
+  if (/levant\s*bloom|orange\s*blossom/.test(t)) return 'orangeblossom';   // "levant bloom" is its name in the shop
   return t.replace(/\s*-\s*.*$/, '').replace(/\b(375|750)\s*ml\b|\b(small|big|large)\b/g, '').replace(/\s+/g, ' ').trim();
 }
 function digits_(s) { return String(s || '').replace(/\D/g, ''); }
