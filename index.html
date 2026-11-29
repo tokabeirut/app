@@ -4018,7 +4018,8 @@ function expPaidBackHtml(e) {
 // not paid back and not linked; LBP at today's rate.
 function copyExpense(id) {
   var e = expenses.filter(function (x) { return String(x.id) === String(id); })[0];
-  if (!e) return;
+  if (!e || copyExpense.busy) return;
+  copyExpense.busy = true;
   var usd = parseFloat(e.amountUSD) || 0, r = parseFloat(rate) || parseFloat(e.rateAtEntry) || 0;
   setSyncStatus('saving', 'saving…');
   apiPost({
@@ -4031,6 +4032,7 @@ function copyExpense(id) {
     receiptData: '', receiptName: '', receiptType: '',
     linkedTo: '', autoNote: ''
   }, function (err, res) {
+    copyExpense.busy = false;
     if (err || !res || !res.ok) { setSyncStatus('error', 'save failed'); toast('couldn’t copy the expense. check your connection.'); return; }
     setSyncStatus('live', 'connected · google sheets');
     toast('expense copied with today’s date ✓');
@@ -4123,6 +4125,10 @@ function fileToBase64(file, callback) {
 }
 
 // ── ADD EXPENSE ───────────────────────────────────
+// The same reqId is kept while the form is unchanged, so tapping "record
+// expense" again after "error saving" (when the first save did reach the
+// sheet) doesn't add the expense a second time.
+var expAddReq = null; // { sig, id }
 function addExpense() {
   var date   = document.getElementById('exp-f-date').value;
   var buyer  = document.getElementById('exp-f-buyer').value;
@@ -4143,6 +4149,10 @@ function addExpense() {
     ? document.getElementById('exp-f-linked-entry').value
     : '';
 
+  var sig = JSON.stringify([date, buyer, name, usdVal, vendor, notes, selectedCat, linkedTo, pendingFile ? pendingFile.name : '']);
+  if (!expAddReq || expAddReq.sig !== sig) expAddReq = { sig: sig, id: uid() };
+  var reqId = expAddReq.id;
+
   function doSave(receiptData, receiptName, receiptType) {
     if (pendingFile) {
       document.getElementById('exp-upload-progress').style.display = 'block';
@@ -4159,7 +4169,8 @@ function addExpense() {
       receiptName: receiptName,
       receiptType: receiptType,
       linkedTo:    linkedTo,
-      autoNote:    lastAutoNote
+      autoNote:    lastAutoNote,
+      reqId:       reqId
     }, function(err, res) {
       document.getElementById('exp-upload-progress').style.display = 'none';
       document.getElementById('exp-upload-progress-bar').style.width = '0';
@@ -4174,11 +4185,13 @@ function addExpense() {
       });
       document.getElementById('exp-f-amount-lbp').value = '';
       document.getElementById('exp-f-buyer').value = '';
+      expAddReq = null;
       var newId = res.id;
       resetLinkedExpense();
       clearReceipt();
       closeExpDrawer();
       toast('expense recorded ✓');
+      if (!newId) { loadExpensesData(); return; }
       reconcileLinkedEntries(newId, date, selectedCat, '', linkedTo, loadExpensesData);
     });
   }
@@ -5110,7 +5123,9 @@ function api(params, cb) {
 // the URL past what Apps Script's GET endpoint reliably accepts, so this
 // isn't just about very large files, it's about any attachment at all.
 function apiPost(body, cb) {
-  body = Object.assign({}, body, { key: ACCESS_KEY });
+  // reqId: the backend carries each request out once (see handleOnce_ in
+  // the .gs), so a request the phone sends twice is not saved twice.
+  body = Object.assign({}, body, { key: ACCESS_KEY, reqId: (body && body.reqId) || uid() });
   var json = JSON.stringify(body);
   var hasFile = !!(body && body.receiptData);
   if (!hasFile && json.length < 1500) {
@@ -7550,41 +7565,6 @@ function saveBottle() {
     notes: val('b-notes').trim()
   };
 
-  // Multiple bottle numbers on a *new* bottling: create one independent
-  // record per number, all sharing a groupUid so the table can cluster and
-  // unfold them, instead of one row with a lumped-together quantity.
-  var nums = isEdit ? [] : parseBottleNumbers(val('b-number'));
-  if (!isEdit && nums.length > 1) {
-    var groupUid = uid();
-    var list = nums.map(function (n) {
-      var rec = {};
-      for (var kk in shared) rec[kk] = shared[kk];
-      rec.uid = uid();
-      rec.bottleId = buildBottleId(bottling, n);
-      rec.count = '1';
-      rec.groupUid = groupUid;
-      rec.archived = false;
-      return rec;
-    });
-    btn.disabled = true; btn.textContent = 'saving\u2026';
-    setSyncStatus('saving', 'saving\u2026');
-    createBottlesSequentially(list, 0, function (ok) {
-      btn.disabled = false; btn.textContent = origLabel;
-      if (!ok) {
-        setSyncStatus('error', 'save failed');
-        alert('Could not save all bottles. If this keeps happening, your backend may be an older version \u2014 redeploy the latest toka-brewlog-backend.gs as a new version.');
-        loadBottles();
-        return;
-      }
-      logBottlingInInventory(shared, list.length, list.map(function (r) { return r.bottleId; }));
-      editingBottleUid = null;
-      closeBottleDrawer();
-      loadBottles();
-      setSyncStatus('live', 'connected \u00b7 google sheets');
-    });
-    return;
-  }
-
   var aphroN = Math.max(0, parseInt(val('b-aphro'), 10) || 0);
   if (aphroN > (parseFloat(val('b-qty')) || 1)) { alert('There can\u2019t be more aphrometer bottles than bottles in this run.'); return; }
   var origBottle = null;
@@ -7593,7 +7573,7 @@ function saveBottle() {
     uid: isEdit ? editingBottleUid : uid(),
     bottleId: val('b-id').trim(),
     count: val('b-qty').trim() || '1',
-    groupUid: isEdit ? origGroupUid : '',
+    groupUid: '',
     archived: isEdit ? origArchived : false
   };
   for (var kk2 in shared) b[kk2] = shared[kk2];
@@ -8341,7 +8321,10 @@ function bottleRowHtml(b, newDate, groupUid, groupOpen) {
 
 // ---- bottle groups: cluster siblings that share a groupUid so they render
 // as one unfoldable row instead of N separate rows or one lumped row. ----
-function bottleGroupKey(b) { return b.groupUid || ''; }
+// Grouped bottlings are no longer used (Nov 2026: the old groups were turned
+// into single rows with a quantity, or split per bottle). Every bottling is
+// its own row now, so the group code paths below are never reached.
+function bottleGroupKey(b) { return ''; }
 function clusterBottleGroups(list) {
   var order = [], map = {};
   for (var i = 0; i < list.length; i++) {
@@ -8378,58 +8361,6 @@ function bottleGroupRangeId(list) {
 function allSame(list, key) {
   var head = list[0];
   return list.every(function (bb) { return String(bb[key] == null ? '' : bb[key]) === String(head[key] == null ? '' : head[key]); });
-}
-function bottleGroupRowsHtml(cluster, newDate) {
-  var list = cluster.bottles, gUid = cluster.groupUid;
-  var head = list[0];
-  var open = lsGet('toka_bgroup_open_' + gUid) === '1';
-  var numLabel = bottleGroupRangeLabel(list);
-  var baseIdPrefix = String(head.bottleId || '').replace(/-[^-]*$/, '');
-  var allBottling = list.every(function (bb) { return String(bb.bottlingDate || '') === String(head.bottlingDate || ''); });
-  var bottlingCell = allBottling ? fmtDate(head.bottlingDate) : '<span class="bgroup-mixed" title="Bottling dates vary — unfold to see each bottle">mixed</span>';
-  var allFridge = list.every(function (bb) { return String(bb.fridgeDate || '') === String(head.fridgeDate || ''); });
-  var fridgedCount = list.filter(function (bb) { return !!bb.fridgeDate; }).length;
-  var fridgeCell = allFridge
-    ? fmtDate(head.fridgeDate)
-    : '<span class="bgroup-mixed" title="Fridge dates vary \u2014 unfold to see each bottle">' + fridgedCount + ' / ' + list.length + ' fridged</span>';
-  var allNotes = list.every(function (bb) { return String(bb.notes || '') === String(head.notes || ''); });
-  var notesCell = allNotes
-    ? ('<div class="clip-inner">' + (head.notes ? esc(head.notes) : '\u2014') + '</div>')
-    : ('<div class="clip-inner"><span class="bgroup-mixed" title="Notes vary \u2014 unfold to see each bottle">mixed</span></div>');
-  // Numeric columns get the same "mixed" treatment as the date/notes cells
-  // above rather than an averaged number, so a bottle that's been edited to
-  // a different amount is flagged clearly instead of blended away.
-  function mixedTag(label) { return '<span class="bgroup-mixed" title="' + esc(label) + ' vary — unfold to see each bottle">mixed</span>'; }
-  var volCell = allSame(list, 'volumeMl') ? fmtQty(head.volumeMl, 'ml') : mixedTag('Bottle volumes');
-  var grpSyrup = head.syrupMl !== '' && head.syrupMl != null;
-  var sugarCell = (allSame(list, 'sugarG') && allSame(list, 'syrupMl')) ? bottleSugarCellHtml(head) : mixedTag('Sugar amounts');
-  var yeastCell = allSame(list, 'yeastMg') ? valWithPer(head.yeastMg, 'mg', head.volumeMl, 1, 'mg', true) : mixedTag('Yeast amounts');
-  var groupLineageBtn = '<button class="edit-btn trace-btn" title="Where it comes from" onclick="event.stopPropagation(); openTraceCard(\'' + esc(head.uid) + '\', \'' + esc(gUid) + '\')">\u24D8</button>';
-  var groupEditBtn = '<button class="edit-btn" title="Edit group" onclick="event.stopPropagation(); openBottleGroupEdit(\'' + esc(gUid) + '\')">✎</button>';
-  var groupActions = groupLineageBtn + groupEditBtn + (head.archived
-    ? '<button class="icon-btn" title="Restore all" onclick="event.stopPropagation(); setBottleGroupArchived(\'' + esc(gUid) + '\', false)">' + archiveIconSvg(true) + '</button>'
-      + '<button class="del-btn" title="Delete all" onclick="event.stopPropagation(); deleteBottleGroup(\'' + esc(gUid) + '\')">&times;</button>'
-    : '<button class="icon-btn" title="Archive all" onclick="event.stopPropagation(); setBottleGroupArchived(\'' + esc(gUid) + '\', true)">' + archiveIconSvg(false) + '</button>'
-      + '<button class="del-btn" title="Delete all" onclick="event.stopPropagation(); deleteBottleGroup(\'' + esc(gUid) + '\')">&times;</button>');
-  var clsList = ['bgroup-head' + (open ? '' : ' collapsed')];
-  if (newDate) clsList.push('date-start');
-  var h = '<tr class="' + clsList.join(' ') + '" data-group="' + esc(gUid) + '" onclick="toggleBottleGroup(\'' + esc(gUid) + '\')">'
-    + '<td class="id-cell"><span class="bgroup-tri" aria-hidden="true">\u25B8</span>' + esc(baseIdPrefix) + '-' + esc(numLabel) + '</td>'
-    + '<td class="id-cell muted src-cell"><div class="src-inner">' + bottleSourceCellHtml(head, true) + '</div></td>'
-    + cellEd(bottlingCell, { type: 'bottlegroup', uid: gUid, field: 'bottlingDate', input: 'date', stopClick: true })
-    + cellEd(fridgeCell, { type: 'bottlegroup', uid: gUid, field: 'fridgeDate', input: 'date', stopClick: true })
-    + cellEd(volCell, { type: 'bottlegroup', uid: gUid, field: 'volumeMl', input: 'number', cls: 'num', stopClick: true })
-    + cellEd(sugarCell, { type: 'bottlegroup', uid: gUid, field: grpSyrup ? 'syrupMl' : 'sugarG', input: 'number', cls: 'num', stopClick: true })
-    + cellEd(yeastCell, { type: 'bottlegroup', uid: gUid, field: 'yeastMg', input: 'number', cls: 'num', stopClick: true })
-    + '<td class="flav-cell"><div class="flav-inner">' + flavorCell(head, true) + '</div></td>'
-    + '<td class="num"><span class="count-badge">\u00d7' + list.length + '</span></td>'
-    + cellEd(notesCell, { type: 'bottlegroup', uid: gUid, field: 'notes', input: 'textarea', cls: 'notes-cell muted', stopClick: true })
-    + '<td class="row-actions">' + groupActions + '</td>'
-    + '</tr>';
-  for (var i = 0; i < list.length; i++) {
-    h += bottleRowHtml(list[i], false, gUid, open);
-  }
-  return h;
 }
 function toggleBottleGroup(gUid) {
   var open = lsGet('toka_bgroup_open_' + gUid) === '1';
@@ -8640,7 +8571,7 @@ function renderBottles() {
       var cl = clusters[a];
       var da = String(cl.bottles[0].bottlingDate || '');
       var newDate = a > 0 && da !== prevD;
-      rows += ((cl.bottles.length > 1) ? bottleGroupRowsHtml(cl, newDate) : bottleRowHtml(cl.bottles[0], newDate)).replace(/^<tr /, '<tr' + dragAttrs('bottling', a) + ' ');
+      rows += bottleRowHtml(cl.bottles[0], newDate).replace(/^<tr /, '<tr' + dragAttrs('bottling', a) + ' ');
       prevD = da;
     }
     tb.innerHTML = rows;
@@ -8661,7 +8592,7 @@ function renderBottles() {
       var acl = aclusters[j];
       var ad = String(acl.bottles[0].bottlingDate || '');
       var aNewDate = j > 0 && ad !== prevAD;
-      arows += ((acl.bottles.length > 1) ? bottleGroupRowsHtml(acl, aNewDate) : bottleRowHtml(acl.bottles[0], aNewDate)).replace(/^<tr /, '<tr' + dragAttrs('bottlingArch', j) + ' ');
+      arows += bottleRowHtml(acl.bottles[0], aNewDate).replace(/^<tr /, '<tr' + dragAttrs('bottlingArch', j) + ' ');
       prevAD = ad;
     }
     atb.innerHTML = arows;
@@ -14086,11 +14017,11 @@ function traceCardHtml(head, bs) {
     ]) + traceReadingsHtml(cmpF1ReadingsUntil(b, until).sort(anDateAsc), 'from the original batch, before the split') + '</div>';
   });
 
-  // Lab values per stage (same as Bottle comparison).
-  var labRows = CMP_ROWS.filter(function (r) { return r.k && /Brix$|Ph$/.test(r.k); });
+  // SCOBY lab values (the other stages' readings are in the tables above).
+  var labRows = CMP_ROWS.filter(function (r) { return r.k === 'scobyEndBrix' || r.k === 'scobyEndPh'; });
   var lh = '';
   labRows.forEach(function (r) { if (d[r.k]) lh += '<div class="k">' + esc(r.l) + '</div><div class="v">' + d[r.k] + '</div>'; });
-  if (lh) h += '<div class="trace-sec"><div class="trace-sec-title">Lab values per stage</div><div class="trace-kv">' + lh + '</div></div>';
+  if (lh) h += '<div class="trace-sec"><div class="trace-sec-title">SCOBY lab values</div><div class="trace-kv">' + lh + '</div></div>';
   return h;
 }
 function cmpUnits() {

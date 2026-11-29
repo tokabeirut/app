@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '67 (planned brews: vessel + SCOBY source)';
+var VERSION = '68 (each save carried out once: reqId)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -1465,7 +1465,7 @@ function doGet(e) {
     }
     if (!tunneledBody || !keyOk_(tunneledBody.key)) return denied_();
     delete tunneledBody.key;
-    return handleAction_(tunneledBody);
+    return handleOnce_(tunneledBody);
   }
   var action = (e && e.parameter && e.parameter.action) || '';
   if (action && !keyOk_(e.parameter.key)) return denied_();
@@ -1560,7 +1560,7 @@ function doPost(e) {
   }
   if (!body || !keyOk_(body.key)) return denied_();
   delete body.key;
-  return handleAction_(body);
+  return handleOnce_(body);
 }
 
 // Apps Script's Web App only sends a browser-readable
@@ -1573,6 +1573,46 @@ function doPost(e) {
 // write payloads through a GET request instead (see apiPost() in the HTML
 // file) — doGet below forwards those into this same handler. doPost stays
 // in place for large payloads (receipt uploads) that don't fit in a URL.
+// Every write from the app carries a reqId. A phone on a slow connection can
+// send the same request twice, and after "save failed" (while the row was in
+// fact written) the app retries with the same reqId. A reqId is carried out
+// only once (remembered 6 hours); a repeat gets the first answer back.
+function handleOnce_(body) {
+  var reqId = body && body.reqId ? String(body.reqId) : '';
+  if (!reqId) return handleAction_(body);
+  delete body.reqId;
+  var cache = CacheService.getScriptCache();
+  var key = 'req_' + reqId;
+  function claim_() {
+    var lock = LockService.getScriptLock();
+    lock.waitLock(20000);
+    try {
+      var v = cache.get(key);
+      var stalePending = v && v.indexOf('pending:') === 0 && Date.now() - Number(v.slice(8)) > 90000;
+      if (!v || stalePending) { cache.put(key, 'pending:' + Date.now(), 21600); return null; }
+      return v;
+    } finally { lock.releaseLock(); }
+  }
+  var seen = claim_();
+  for (var i = 0; seen && seen.indexOf('pending:') === 0 && i < 50; i++) {
+    Utilities.sleep(500);
+    seen = cache.get(key) || claim_();
+  }
+  if (seen && seen.indexOf('pending:') === 0) seen = claim_();
+  if (seen) {
+    if (seen.indexOf('pending:') === 0) return json_({ ok: true, duplicate: true });
+    return ContentService.createTextOutput(seen).setMimeType(ContentService.MimeType.JSON);
+  }
+  var out;
+  try { out = handleAction_(body); } catch (err) { cache.remove(key); throw err; }
+  var text = out && out.getContent ? out.getContent() : '';
+  var ok = true;
+  try { var parsed = JSON.parse(text); if (parsed && parsed.ok === false) ok = false; } catch (e) {}
+  if (!ok) cache.remove(key);   // a failed save may be tried again
+  else cache.put(key, text && text.length < 90000 ? text : '{"ok":true,"duplicate":true}', 21600);
+  return out;
+}
+
 function handleAction_(body) {
   var action = body.action || '';
 
