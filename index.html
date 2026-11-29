@@ -7724,9 +7724,17 @@ function syncBottlingInventory(orig, b, done) {
     if (!isIn && String(e.notes || '').trim().toLowerCase() === APHRO_NOTE) { calls.push({ action: 'deleteBottleInvEntry', id: e.id }); return; }
     if (JSON.stringify(u) !== JSON.stringify(e)) calls.push({ action: 'updateBottleInvEntry', entry: u });
   });
+  // Lab readings of this bottle carry its name too: they follow a rename.
+  var rdCalls = [];
+  if (b.bottleId && orig.bottleId !== b.bottleId) {
+    readings.forEach(function (r) {
+      if (String(r.batchUid || '') === String(b.uid || orig.uid || '') && r.batchId !== b.bottleId) { var u = JSON.parse(JSON.stringify(r)); u.batchId = b.bottleId; rdCalls.push({ action: 'updateReading', reading: u }); }
+    });
+  }
+  calls = calls.concat(rdCalls);
   if (!calls.length) { if (done) done(true); return; }
   (function next(i) {
-    if (i >= calls.length) { loadBottleInventory(function () { renderBottles(); if (done) done(true); }); return; }
+    if (i >= calls.length) { if (rdCalls.length) loadReadings(); loadBottleInventory(function () { renderBottles(); if (done) done(true); }); return; }
     apiPost(calls[i], function (err, res) {
       if (err || !res || !res.ok) { setSyncStatus('error', 'bottle inventory not updated'); if (done) done(false); return; }
       next(i + 1);
