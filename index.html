@@ -971,6 +971,25 @@
   .drawer-overlay.open { display: block; }
   .modal-confirm { display: none; position: fixed; inset: 0; z-index: 700; -webkit-align-items: center; align-items: center; -webkit-justify-content: center; justify-content: center; padding: 20px; }
   .modal-confirm.open { display: -webkit-flex; display: flex; }
+  #trace-modal { background: rgba(44, 44, 44, 0.35); }
+  .trace-title { text-transform: none; }
+  @media (max-width: 640px) { .trace-kv { grid-template-columns: 92px 1fr; } .trace-box { padding: 18px 16px !important; } }
+  .trace-box { max-width: 640px !important; max-height: 86vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .trace-head { display: -webkit-flex; display: flex; -webkit-align-items: baseline; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+  .trace-title { font-family: 'DM Serif Display', serif; font-size: 1.35rem; color: var(--ink); -webkit-flex: 1; flex: 1; word-break: break-word; }
+  .trace-close { background: none; border: none; font-size: 1.3rem; color: var(--ink-faint); cursor: pointer; padding: 0 2px; }
+  .trace-sub { color: var(--ink-faint); font-size: 0.82rem; margin-bottom: 6px; }
+  .trace-sec { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .trace-sec-title { font-family: 'DM Serif Display', serif; font-size: 1.05rem; color: var(--ink); margin-bottom: 6px; }
+  .trace-sec-title .cmp-link { font-family: 'DM Sans', sans-serif; font-size: 0.85rem; margin-left: 6px; }
+  .trace-kv { display: -webkit-grid; display: grid; grid-template-columns: 130px 1fr; gap: 3px 12px; font-size: 0.86rem; }
+  .trace-kv .k { color: var(--ink-faint); }
+  .trace-kv .v { color: var(--ink); }
+  .trace-r { width: 100%; border-collapse: collapse; font-size: 0.82rem; margin-top: 8px; }
+  .trace-r th { text-align: left; font-weight: 500; color: var(--ink-faint); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; padding: 3px 6px 3px 0; border-bottom: 1px solid var(--border); }
+  .trace-r td { padding: 3px 6px 3px 0; border-bottom: 1px dashed var(--border); font-variant-numeric: tabular-nums; }
+  .trace-r tr.inh td { color: var(--ink-faint); }
+  .trace-btn { font-size: 0.95rem; }
   .modal-confirm-box { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 22px 24px; max-width: 475px; width: 100%; }
   .modal-confirm-msg { font-size: 0.86rem; color: var(--ink); line-height: 1.6; white-space: pre-line; margin-bottom: 18px; }
   .modal-confirm-field { padding-left: 14px; margin: 4px 0; }
@@ -3532,6 +3551,10 @@
 </div>
 
 <div class="drawer-overlay" id="group-conflict-overlay"></div>
+<!-- Trace card: where a bottling comes from (infusion, fermentation, SCOBY), its ingredients and lab values. -->
+<div class="modal-confirm" id="trace-modal" onclick="if (event.target === this) closeTraceCard()">
+  <div class="modal-confirm-box trace-box"><div id="trace-body"></div></div>
+</div>
 <div class="modal-confirm" id="group-conflict-modal">
   <div class="modal-confirm-box">
     <div class="modal-confirm-msg" id="group-conflict-msg"></div>
@@ -5762,7 +5785,7 @@ function closeDrawer() {
   document.getElementById('add-drawer').classList.remove('open');
   document.getElementById('drawer-overlay').classList.remove('open');
 }
-document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeDrawer(); if (typeof closeSplitDrawer === 'function') closeSplitDrawer(); if (typeof closeOrderDrawer === 'function') { closeOrderDrawer(); closeCustomerDrawer(); closeInvoiceSettings(); } } });
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeDrawer(); if (typeof closeTraceCard === 'function') closeTraceCard(); if (typeof closeSplitDrawer === 'function') closeSplitDrawer(); if (typeof closeOrderDrawer === 'function') { closeOrderDrawer(); closeCustomerDrawer(); closeInvoiceSettings(); } } });
 
 /* ---- save / delete (Google Sheets) ---- */
 function uid() { return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7); }
@@ -8285,7 +8308,7 @@ function bottleInfusionTipFor(vesselUid) {
 function bottleRowHtml(b, newDate, groupUid, groupOpen) {
   var u = esc(b.uid);
   var qty = parseFloat(b.count); if (isNaN(qty)) qty = 1;
-  var lineageBtn = '';   // Lineage page removed
+  var lineageBtn = '<button class="edit-btn trace-btn" title="Where it comes from" onclick="openTraceCard(\'' + u + '\')">\u24D8</button>';
   var actions = b.archived
     ? lineageBtn + '<button class="edit-btn" title="Edit" onclick="openBottleEdit(\'' + u + '\')">\u270E</button>'
       + '<button class="icon-btn" title="Restore" onclick="setBottleArchived(\'' + u + '\', false)">' + archiveIconSvg(true) + '</button>'
@@ -8381,7 +8404,7 @@ function bottleGroupRowsHtml(cluster, newDate) {
   var grpSyrup = head.syrupMl !== '' && head.syrupMl != null;
   var sugarCell = (allSame(list, 'sugarG') && allSame(list, 'syrupMl')) ? bottleSugarCellHtml(head) : mixedTag('Sugar amounts');
   var yeastCell = allSame(list, 'yeastMg') ? valWithPer(head.yeastMg, 'mg', head.volumeMl, 1, 'mg', true) : mixedTag('Yeast amounts');
-  var groupLineageBtn = '';   // Lineage page removed
+  var groupLineageBtn = '<button class="edit-btn trace-btn" title="Where it comes from" onclick="event.stopPropagation(); openTraceCard(\'' + esc(head.uid) + '\', \'' + esc(gUid) + '\')">\u24D8</button>';
   var groupEditBtn = '<button class="edit-btn" title="Edit group" onclick="event.stopPropagation(); openBottleGroupEdit(\'' + esc(gUid) + '\')">✎</button>';
   var groupActions = groupLineageBtn + groupEditBtn + (head.archived
     ? '<button class="icon-btn" title="Restore all" onclick="event.stopPropagation(); setBottleGroupArchived(\'' + esc(gUid) + '\', false)">' + archiveIconSvg(true) + '</button>'
@@ -13975,6 +13998,101 @@ function renderProduction() {
    picks are remembered on this device. */
 // Any number of bottles: the picked ones plus one empty picker to add another.
 var cmpOnlyDiff = false;
+/* ---- Trace card (Bottling ⓘ): where a bottling comes from ---- */
+function openTraceCard(bUid, gUid) {
+  var head = null;
+  for (var i = 0; i < bottles.length; i++) if (String(bottles[i].uid) === String(bUid)) { head = bottles[i]; break; }
+  if (!head) return;
+  var bs = gUid ? bottles.filter(function (b) { return String(b.groupUid || '') === String(gUid); }) : [head];
+  if (!bs.length) bs = [head];
+  document.getElementById('trace-body').innerHTML = traceCardHtml(head, bs);
+  document.getElementById('trace-modal').style.display = 'flex';
+}
+function closeTraceCard() { document.getElementById('trace-modal').style.display = 'none'; }
+function traceKv(rows) {
+  var h = '';
+  rows.forEach(function (r) { if (r && r[1] !== '' && r[1] != null) h += '<div class="k">' + esc(r[0]) + '</div><div class="v">' + r[1] + '</div>'; });
+  return h ? '<div class="trace-kv">' + h + '</div>' : '';
+}
+function traceReadingsHtml(list, inhLabel) {
+  if (!list.length) return '<div class="trace-sub">No lab readings.</div>';
+  return '<table class="trace-r"><thead><tr><th>Date</th><th>\u00b0Bx</th><th>pH</th><th>\u00b0C</th></tr></thead><tbody>'
+    + list.map(function (r) {
+      return '<tr' + (r.inheritedFrom ? ' class="inh" title="' + esc(inhLabel || 'from the original batch') + '"' : '') + '><td>' + esc(fmtDate(r.date)) + '</td><td>' + esc(r.brix !== '' && r.brix != null ? fmtNum(r.brix) : '\u2014') + '</td><td>' + esc(r.ph !== '' && r.ph != null ? fmtNum(r.ph) : '\u2014') + '</td><td>' + esc(r.temp !== '' && r.temp != null ? fmtNum(r.temp) : '\u2014') + '</td></tr>';
+    }).join('') + '</tbody></table>';
+}
+function traceLink(kind, o) {
+  var fn = kind === 'inf' ? 'gotoInfusion' : 'gotoBatch';
+  return '<span class="cmp-link id-cell" onclick="closeTraceCard(); ' + fn + '(\'' + esc(o.uid) + '\')">' + esc(o.id || o.vessel || '') + '</span>';
+}
+function traceCardHtml(head, bs) {
+  var u = { bottles: bs, head: head, id: bs.length > 1 ? bottleGroupRangeId(bs) : (head.bottleId || 'bottle') };
+  var d = cmpData(u);
+  var h = '<div class="trace-head"><div class="trace-title">' + esc(u.id) + '</div><button type="button" class="trace-close" onclick="closeTraceCard()">&times;</button></div>';
+  var count = bs.reduce(function (a, b) { return a + (parseFloat(b.count) || 0); }, 0);
+  h += '<div class="trace-sub">' + esc(fmtNum(count) + ' \u00d7 ' + fmtNum(parseFloat(head.volumeMl) || 375) + ' ml \u00b7 bottled ' + fmtDate(head.bottlingDate)) + '</div>';
+
+  // Where it comes from.
+  var infs = [], f1s = [];
+  function addF1(b) { if (b && f1s.indexOf(b) < 0) f1s.push(b); }
+  sourceEntries(head).forEach(function (e) {
+    var inf = cmpInfusionByUid(e.uid);
+    if (inf) { infs.push({ inf: inf, amount: e.amount }); sourceEntries(inf).forEach(function (x) { addF1(batchByUid(x.uid)); }); }
+    else addF1(batchByUid(e.uid));
+  });
+
+  // Bottle
+  var f2 = head.bottlingDate ? daysBetween(head.bottlingDate, head.fridgeDate || todayISO()) : null;
+  h += '<div class="trace-sec"><div class="trace-sec-title">Bottle</div>' + traceKv([
+    ['Bottled', esc(fmtDate(head.bottlingDate))],
+    ['Fridge', head.fridgeDate ? esc(fmtDate(head.fridgeDate)) + (f2 != null ? ' <span class="muted">(' + f2 + ' days at room temperature)</span>' : '') : '<span class="muted">not yet' + (f2 != null ? ' \u00b7 ' + f2 + ' days so far' : '') + '</span>'],
+    ['Spices', esc((head.flavours || []).map(function (f) { return f.name + (f.g !== '' && f.g != null ? ' ' + fmtQty(f.g, 'g') : ''); }).join(', ')) + ' <span class="muted">per bottle</span>'],
+    ['Sugar', esc(bottleSugarText(head) || '\u2014') + ' <span class="muted">per bottle</span>'],
+    ['Yeast', head.yeastMg !== '' && head.yeastMg != null ? esc(fmtQty(head.yeastMg, 'mg')) + ' <span class="muted">per bottle</span>' : ''],
+    ['Notes', esc(head.notes || '')]
+  ]);
+  var own = []; bs.forEach(function (b) { own = own.concat(anOwnReadingsFor(b)); }); own.sort(anDateAsc);
+  h += traceReadingsHtml(own) + '</div>';
+
+  // Infusion(s)
+  infs.forEach(function (x) {
+    var inf = x.inf, days = (inf.startDate && head.bottlingDate) ? daysBetween(inf.startDate, head.bottlingDate) : null;
+    h += '<div class="trace-sec"><div class="trace-sec-title">Infusion' + traceLink('inf', inf) + '</div>' + traceKv([
+      ['Started', esc(fmtDate(inf.startDate)) + (days != null ? ' <span class="muted">(' + days + ' days until bottling)</span>' : '')],
+      ['Vessel', esc(inf.vessel || '')],
+      ['Volume', inf.volumeL !== '' && inf.volumeL != null ? esc(fmtQty(inf.volumeL, 'L')) + (x.amount ? ' <span class="muted">(' + esc(fmtQty(x.amount, 'L')) + ' into this bottling)</span>' : '') : ''],
+      ['Spices', esc(infusionSpicesText(inf))],
+      ['Notes', esc(inf.notes || '')]
+    ]) + traceReadingsHtml(anOwnReadingsFor(inf).sort(anDateAsc)) + '</div>';
+  });
+
+  // Fermentation(s)
+  f1s.forEach(function (b) {
+    var vol = batchTotalL(b) || parseFloat(b.splitLitres) || 0;
+    var until = infs.length ? infs[0].inf.startDate : head.bottlingDate;
+    var days = (b.date && until) ? daysBetween(b.date, until) : null;
+    function perL(kgOrG, mult, unit) { var v = parseFloat(kgOrG); return (v > 0 && vol > 0) ? ' <span class="muted">(' + esc(fmtQty(Math.round(v * mult / vol * 10) / 10, unit)) + ')</span>' : ''; }
+    var scoby = starterSources(b).map(function (x) { var sb = batchByUid(x.uid); return (sb ? traceLink('f1', sb) : esc(x.uid)) + (x.l ? ' <span class="muted">' + esc(fmtQty(x.l, 'L')) + '</span>' : ''); }).join(', ');
+    h += '<div class="trace-sec"><div class="trace-sec-title">Fermentation' + traceLink('f1', b) + '</div>' + traceKv([
+      ['Brewed', esc(fmtDate(b.date)) + (days != null ? ' <span class="muted">(' + days + ' days until ' + (infs.length ? 'infusing' : 'bottling') + ')</span>' : '')],
+      ['Vessel', esc(b.vessel || '')],
+      ['Volume', vol ? esc(fmtQty(vol, 'L')) : ''],
+      ['Sugar', typeAmountHtml(b.sugarSource, b.sugar !== '' && b.sugar != null ? fmtQty(b.sugar, 'kg') : '') + perL(b.sugar, 1000, 'g/L')],
+      ['Tea', typeAmountHtml(b.teaType, b.tea !== '' && b.tea != null ? fmtQty(b.tea, 'g') : '') + perL(b.tea, 1, 'g/L')],
+      ['Water', (b.hotWater !== '' || b.coldWater !== '') ? esc(fmtNum((parseFloat(b.hotWater) || 0) + (parseFloat(b.coldWater) || 0)) + ' L (' + fmtNum(parseFloat(b.hotWater) || 0) + ' hot / ' + fmtNum(parseFloat(b.coldWater) || 0) + ' cold)') : ''],
+      ['SCOBY', (b.starter !== '' && b.starter != null ? esc(fmtQty(b.starter, 'L')) + (vol ? ' <span class="muted">(' + Math.round(parseFloat(b.starter) / vol * 100) + ' %)</span>' : '') : '') + (scoby ? ' from ' + scoby : '')],
+      ['Split off from', b.parentUid && batchByUid(b.parentUid) ? traceLink('f1', batchByUid(b.parentUid)) : ''],
+      ['Notes', esc(b.notes || '')]
+    ]) + traceReadingsHtml(cmpF1ReadingsUntil(b, until).sort(anDateAsc), 'from the original batch, before the split') + '</div>';
+  });
+
+  // Lab values per stage (same as Bottle comparison).
+  var labRows = CMP_ROWS.filter(function (r) { return r.k && /Brix$|Ph$/.test(r.k); });
+  var lh = '';
+  labRows.forEach(function (r) { if (d[r.k]) lh += '<div class="k">' + esc(r.l) + '</div><div class="v">' + d[r.k] + '</div>'; });
+  if (lh) h += '<div class="trace-sec"><div class="trace-sec-title">Lab values per stage</div><div class="trace-kv">' + lh + '</div></div>';
+  return h;
+}
 function cmpUnits() {
   var list = bottles.slice().sort(cmpBottles);
   return clusterBottleGroups(list).map(function (cl) {
