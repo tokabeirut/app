@@ -11212,7 +11212,9 @@ function bivPairs() {
 // when the order is saved again. Other rows: flavour select.
 function bivFlavourCellHtml(e) {
   if (e.stage === 'consumed-empty') return '<td>' + esc(e.flavour || 'empty') + '</td>';
-  var inner = esc(productName(e.flavour) || '—') + (e.bottling ? '<div class="biv-batch-ref">' + esc(bivBottlingRefName(e.bottling)) + '</div>'
+  // A bottling without spices is stored as "unknown": shown as —.
+  var flTxt = String(e.flavour || '').trim().toLowerCase() === 'unknown' ? '' : productName(e.flavour);
+  var inner = esc(flTxt || '\u2014') + (e.bottling ? '<div class="biv-batch-ref">' + esc(bivBottlingRefName(e.bottling)) + '</div>'
     : ((e.stage === 'consumed' || e.stage === 'sold') ? '<div class="biv-batch-ref biv-batch-fifo" title="no batch chosen: taken from the oldest batch first">' + (bivFifoText(e) ? esc(bivFifoText(e)) + ' · oldest first' : 'any batch') + '</div>' : ''));
   if (e.stage === 'consumed') return cellEd(inner, { type: 'bottleinv', uid: e.id, field: 'flavour', input: 'batch' });
   if (e.stage === 'sold') return cellEd(inner, { type: 'bottleinv', uid: e.id, field: 'flavour', input: 'batch' });
@@ -11460,15 +11462,33 @@ function bivLogTableHtml() {
       }
     });
   });
-  var rows = '', prevDate = null;
+  var units = [];
   for (var i = 0; i < list.length; i++) {
     var e = list[i], partner = pairs.partnerOf[e.id];
     if (partner && shown[partner.id]) continue;          // drawn under its partner
     if (aphroHost[e.id] && shown[aphroHost[e.id]]) continue;   // drawn under its bottling
-    var sub = pairs.autoOf[e.id];
-    rows += bivRowHtml(e, sub || null, prevDate !== null && String(e.date) !== prevDate, aphroUnder[e.id]);
-    prevDate = String(e.date);
+    units.push({ e: e, sub: pairs.autoOf[e.id] || null, extras: aphroUnder[e.id] });
   }
+  // Rows dragged by hand keep their place within their day (this device).
+  var pos = {}; getBivOrder().forEach(function (k, ix) { pos[k] = ix; });
+  var nat = {}; units.forEach(function (u, ix) { nat[u.e.id] = ix; });
+  var runStart = 0;
+  for (var j = 1; j <= units.length; j++) {
+    if (j < units.length && String(units[j].e.date) === String(units[runStart].e.date)) continue;
+    var run = units.slice(runStart, j).sort(function (a, b) {
+      var pa = pos[a.e.id], pb = pos[b.e.id];
+      if (pa != null && pb != null && pa !== pb) return pa - pb;
+      return nat[a.e.id] - nat[b.e.id];
+    });
+    for (var r = 0; r < run.length; r++) units[runStart + r] = run[r];
+    runStart = j;
+  }
+  bivShownUnits = units;
+  var rows = '', prevDate = null;
+  units.forEach(function (u, ix) {
+    rows += bivRowHtml(u.e, u.sub, prevDate !== null && String(u.e.date) !== prevDate, u.extras).replace(/^<tr/, '<tr' + dragAttrs('biv', ix));
+    prevDate = String(u.e.date);
+  });
   if (!rows) {
     rows = '<tr><td colspan="7" class="muted" style="text-align:center;padding:24px 0;">'
       + (bivQuery ? 'No movements match “' + esc(bivQuery) + '”. ' : '') + (bivActiveFilterCount() ? 'No movements match the current filters. <span class="pt-filter-clear-link" onclick="bivClearFilters()">Clear filters</span>' : 'No movements logged yet.')
@@ -11479,6 +11499,20 @@ function bivLogTableHtml() {
     + '<thead><tr>' + bivFilterThHtml('date', 'Date') + bivFilterThHtml('stage', 'Stage') + bivFilterThHtml('size', 'Size') + bivFilterThHtml('flavour', 'Flavour') + bivFilterThHtml('qty', 'Qty') + bivFilterThHtml('notes', 'Notes') + '<th></th></tr></thead>'
     + '<tbody>' + rows + '</tbody>'
     + '</table></div></div>';
+}
+/* Movement log: drag a row to a new place within its day (remembered on this device). */
+var bivShownUnits = [];
+function getBivOrder() { try { var s = lsGet('toka_biv_order'); if (s) { var a = JSON.parse(s); if (Array.isArray(a)) return a; } } catch (e) {} return []; }
+function bivDrop(from, to) {
+  var units = bivShownUnits || [];
+  if (from < 0 || to < 0 || from >= units.length || to >= units.length || from === to) return;
+  if (String(units[from].e.date) !== String(units[to].e.date)) { alert('Rows can only be moved within the same day.'); return; }
+  var keys = units.map(function (u) { return u.e.id; });
+  var moved = keys.splice(from, 1)[0];
+  keys.splice(to, 0, moved);
+  var old = getBivOrder().filter(function (k) { return keys.indexOf(k) < 0; });
+  lsSet('toka_biv_order', JSON.stringify(keys.concat(old)));
+  var log = document.getElementById('biv-log'); if (log) log.innerHTML = bivLogTableHtml();
 }
 function renderBottleInventory() {
   var body = document.getElementById('biv-body');
@@ -14659,6 +14693,7 @@ function rowDrop(ev, table, toIdx, tr) {
   var from = dragCtx.idx; dragCtx = null;
   if (from === toIdx) return;
   var order, save, render;
+  if (table === 'biv') { bivDrop(from, toIdx); return; }
   if (table === 'bottling' || table === 'bottlingArch') { bottlingDrop(table === 'bottling' ? 'active' : 'archived', from, toIdx); return; }
   if (table === 'overview') { order = currentOverviewGroups().map(function (g) { return g.key; }); save = saveOverviewOrder; render = renderTasting; }
   else if (table === 'production') { order = productionTasks.map(function (t) { return t.id; }); save = savePtOrder; render = renderProduction; }
