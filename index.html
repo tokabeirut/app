@@ -7587,7 +7587,11 @@ function saveBottle() {
       return;
     }
     if (!isEdit) logBottlingInInventory(shared, b.count, [b.bottleId], function () { syncAphrometer(b, null, aphroN); });
-    else if (origBottle && aphroN !== aphroCount(origBottle)) syncAphrometer(b, origBottle, aphroN);
+    else if (origBottle) {
+      // Bottle inventory follows the edit; then the aphrometer count.
+      var aphroBefore = aphroCount(origBottle);
+      syncBottlingInventory(origBottle, b, function () { if (aphroN !== aphroBefore) syncAphrometer(b, b, aphroN); });
+    }
     editingBottleUid = null;
     closeBottleDrawer();
     loadBottles();
@@ -7676,6 +7680,59 @@ function syncAphrometer(b, orig, n) {
     });
   })(0);
 }
+/* ---- Bottling → Bottle inventory: keep the automatic lines in step ----
+   A bottling's automatic lines are its "filled" line and the matching
+   "empty bottles used" (atelier) line (notes "auto: bottled <id>"), plus its
+   aphrometer lines and any sold/consumed lines linked to it ("date|id").
+   When the bottling is edited (form or table) they follow its date, name,
+   size, flavour and count; when it's deleted, its automatic lines go too. */
+function bottleFlavourKey(b) { return (b.flavours || []).map(function (f) { return String(f.name || '').trim(); }).filter(Boolean).join(' ').toLowerCase() || 'unknown'; }
+function bottlingAutoRows(b) {
+  var id = String(b.bottleId || ''), d = String(b.bottlingDate || '');
+  return bottleInventory.filter(function (e) {
+    var m = /^auto: bottled (.+)$/i.exec(String(e.notes || '').trim());
+    if (!m || String(e.date || '') !== d) return false;
+    var ids = m[1].split(',').map(function (x) { return x.trim(); });
+    return ids.length === 1 && ids[0] === id && (e.stage === 'filled' || e.stage === 'atelier');
+  });
+}
+function bottlingLinkedRows(b) {
+  var k = (b.bottlingDate || '') + '|' + (b.bottleId || '');
+  return bottleInventory.filter(function (e) { return String(e.bottling || '') === k; });
+}
+function syncBottlingInventory(orig, b, done) {
+  var calls = [], wasIn = bottleIsSellSize(orig.volumeMl), isIn = bottleIsSellSize(b.volumeMl);
+  var auto = bottlingAutoRows(orig), linked = bottlingLinkedRows(orig);
+  var qty = parseFloat(b.count) || 0, size = bottleInvSizeLabel(b.volumeMl || 375), fl = bottleFlavourKey(b);
+  var newKey = (b.bottlingDate || '') + '|' + (b.bottleId || '');
+  if (!isIn || qty <= 0) {
+    auto.forEach(function (e) { calls.push({ action: 'deleteBottleInvEntry', id: e.id }); });
+  } else if (!auto.length && !wasIn) {
+    logBottlingInInventory(b, qty, [b.bottleId], function () {});
+  } else {
+    auto.forEach(function (e) {
+      var u = JSON.parse(JSON.stringify(e));
+      u.date = b.bottlingDate || u.date; u.size = size; u.notes = 'auto: bottled ' + b.bottleId;
+      if (e.stage === 'filled') { u.qty = qty; u.flavour = fl; } else { u.qty = -qty; }
+      if (JSON.stringify(u) !== JSON.stringify(e)) calls.push({ action: 'updateBottleInvEntry', entry: u });
+    });
+  }
+  linked.forEach(function (e) {
+    var u = JSON.parse(JSON.stringify(e));
+    u.bottling = newKey;
+    if (String(e.notes || '').trim().toLowerCase() === APHRO_NOTE) { u.size = size; u.date = b.bottlingDate || u.date; if (e.stage === 'consumed') u.flavour = fl; }
+    if (!isIn && String(e.notes || '').trim().toLowerCase() === APHRO_NOTE) { calls.push({ action: 'deleteBottleInvEntry', id: e.id }); return; }
+    if (JSON.stringify(u) !== JSON.stringify(e)) calls.push({ action: 'updateBottleInvEntry', entry: u });
+  });
+  if (!calls.length) { if (done) done(true); return; }
+  (function next(i) {
+    if (i >= calls.length) { loadBottleInventory(function () { renderBottles(); if (done) done(true); }); return; }
+    apiPost(calls[i], function (err, res) {
+      if (err || !res || !res.ok) { setSyncStatus('error', 'bottle inventory not updated'); if (done) done(false); return; }
+      next(i + 1);
+    });
+  })(0);
+}
 function createBottlesSequentially(list, i, cb) {
   if (i >= list.length) { cb(true); return; }
   apiPost({ action: 'createBottle', bottle: list[i] }, function (err, res) {
@@ -7684,10 +7741,13 @@ function createBottlesSequentially(list, i, cb) {
   });
 }
 function deleteBottle(u) {
-  if (!confirm('Delete this bottle record?')) return;
+  var gone = null; for (var gi = 0; gi < bottles.length; gi++) if (String(bottles[gi].uid) === String(u)) { gone = JSON.parse(JSON.stringify(bottles[gi])); break; }
+  if (!confirm('Delete this bottle record?' + (gone && bottlingAutoRows(gone).length ? ' Its lines in Bottle inventory are removed too.' : ''))) return;
   setSyncStatus('saving', 'deleting\u2026');
   apiPost({ action: 'deleteBottle', uid: u }, function (err, res) {
     if (err || !res || !res.ok) { setSyncStatus('error', 'delete failed'); alert('Could not delete. Check your connection and try again.'); return; }
+    // Its automatic Bottle inventory lines (filled, empty used, aphrometer) go too.
+    if (gone) { var z = JSON.parse(JSON.stringify(gone)); z.count = 0; z.volumeMl = 99999; syncBottlingInventory(gone, z); }
     loadBottles();
     setSyncStatus('live', 'connected \u00b7 google sheets');
   });
@@ -7807,6 +7867,7 @@ function commitInline(type, uidv, field, value) {
   // Supply inventory: the table shows how many; a "used" entry keeps its minus sign.
   if (type === 'purchase' && field === 'amount' && isSupplyPurchase(rec) && ingNum(rec.amount) < 0) value = String(-Math.abs(parseFloat(value) || 0));
   var oldInfusionSnapshot = (type === 'infusion') ? JSON.parse(JSON.stringify(rec)) : null;
+  var oldBottleSnapshot = (type === 'bottle') ? JSON.parse(JSON.stringify(rec)) : null;
   // Bottle inventory: the automatic counterpart line follows its main row.
   var bivSub = (type === 'bottleinv' && (field === 'date' || field === 'size' || field === 'qty')) ? bivPairs().autoOf[rec.id] : null;
   rec[field] = value;                 // optimistic
@@ -7840,6 +7901,7 @@ function commitInline(type, uidv, field, value) {
     if (err || !res || !res.ok) { setSyncStatus('error', 'save failed'); alert('Could not save. Check your connection and try again.'); reloadType(type); return; }
     setSyncStatus('live', 'connected \u00b7 google sheets');
     if (type === 'infusion' && oldInfusionSnapshot) maybeCascadeInfusionChange(uidv, oldInfusionSnapshot, rec);
+    if (type === 'bottle' && oldBottleSnapshot) syncBottlingInventory(oldBottleSnapshot, rec);
     if (type === 'order' && rec.channel === 'b2b') recalcB2bOrders(customerForOrder(rec));
   });
 }
