@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '71 (levant bloom = orange blossom)';
+var VERSION = '72 (phones without spaces; white bloom)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -729,7 +729,7 @@ function nextInvoiceNo_(dateIso, existing) {
 // (leading apostrophe), and cells that already turned into such a formula
 // are turned back into the number as text.
 function phoneText_(p) {
-  p = String(p == null ? '' : p).trim();
+  p = String(p == null ? '' : p).replace(/\s+/g, '');   // saved without spaces: +96176343940
   return /^[+=\-]/.test(p) ? "'" + p : p;
 }
 function fixCustomerPhones_() {
@@ -881,7 +881,7 @@ function shopifySize_(t) {
 function shopifyFlavour_(t) {
   t = String(t || '').toLowerCase();
   if (/green\s*amber|cardamom|sumac/.test(t)) return 'cardamom sumac';   // "green amber" is its name in the shop
-  if (/levant\s*bloom|orange\s*blossom/.test(t)) return 'orangeblossom';   // "levant bloom" is its name in the shop
+  if (/white\s*bloom|levant\s*bloom|orange\s*blossom/.test(t)) return 'orangeblossom';   // "white bloom" is its name in the shop
   return t.replace(/\s*-\s*.*$/, '').replace(/\b(375|750)\s*ml\b|\b(small|big|large)\b/g, '').replace(/\s+/g, ' ').trim();
 }
 function digits_(s) { return String(s || '').replace(/\D/g, ''); }

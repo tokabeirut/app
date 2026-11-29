@@ -907,6 +907,7 @@
   .crm-text-btn:hover { color: var(--terra); }
   .crm-bar-btns { margin-left: auto; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; gap: 8px; -webkit-flex-wrap: wrap; flex-wrap: wrap; -webkit-justify-content: flex-end; justify-content: flex-end; }
   #view-sales .crm-tabs { display: -webkit-flex; display: flex; gap: 22px; padding: 0 48px; margin: 4px 0 18px; border-bottom: 1px solid var(--border); }
+  #view-sales .crm-tab-right { margin-left: auto; }
   #view-sales .crm-tab { background: none; border: none; border-bottom: 2px solid transparent; padding: 8px 0 9px; font-family: 'DM Sans', sans-serif; font-size: 0.8rem; letter-spacing: 0.02em; text-transform: lowercase; color: var(--ink-faint); cursor: pointer; margin-bottom: -1px; }
   #view-sales .crm-tab.active { color: var(--terra); border-bottom-color: var(--terra); }
   #view-sales .crm-nudge { margin: 0 48px 22px; padding: 16px 18px; background: var(--terra-pale); border: 1px solid var(--terra-light, #D3CBB0); border-radius: var(--radius); }
@@ -1982,7 +1983,6 @@
     <button class="back-link" onclick="goBack()">&larr; back</button>
     <div class="crm-bar-btns">
       <button class="btn-ghost" id="shopify-sync-btn" onclick="syncShopify()" title="Check the Shopify order emails and Veloz emails now (this also happens by itself every 15 minutes)">sync email</button>
-      <button class="btn-ghost" id="sales-customers-btn" onclick="toggleSalesCustomers()">customers</button>
       <button class="btn-primary" id="sales-new-btn" onclick="salesNewClick()">+ new order</button>
     </div>
   </div>
@@ -9468,7 +9468,6 @@ function salesNewClick() {
 function syncSalesBar() {
   var nb = document.getElementById('sales-new-btn'), cb = document.getElementById('sales-customers-btn');
   if (nb) nb.textContent = salesTab === 'customers' ? '+ new customer' : salesTab === 'gifts' ? '+ new complimentary' : salesTab === 'samples' ? '+ new sample' : '+ new order';
-  if (cb) { cb.textContent = salesTab === 'customers' ? '\u2190 orders' : 'customers'; cb.classList.toggle('active', salesTab === 'customers'); }
 }
 // B2C price per bottle for n bottles of one size on an order: as many
 // bundles as fit (Bottle math bundle, e.g. 4 × 750 ml for $40), the rest at
@@ -9643,7 +9642,6 @@ function crmContactButtons(c) {
   var h = '', d = crmPhoneDigits(c.phone);
   if (d) {
     h += '<a class="crm-act" href="https://wa.me/' + d + '?text=' + encodeURIComponent(crmNudgeText(c)) + '" target="_blank" rel="noopener" title="WhatsApp ' + esc(c.phone) + '" onclick="event.stopPropagation()">WhatsApp</a>';
-    h += '<a class="crm-act" href="tel:+' + esc(d) + '" title="Call ' + esc(c.phone) + '" onclick="event.stopPropagation()">Call</a>';
   }
   if (c.email) h += '<a class="crm-act" href="mailto:' + esc(c.email) + '" onclick="event.stopPropagation()">Email</a>';
   return h;
@@ -9696,11 +9694,11 @@ function renderSales() {
   }
   var h = crmDiscountNudgeHtml() + crmNudgeHtml();
   syncSalesBar();
-  if (salesTab === 'customers') h += '<div class="crm-tabs"><span class="crm-tab active">Customers</span></div>';
-  else h += '<div class="crm-tabs">'
+  h += '<div class="crm-tabs">'
     + '<button type="button" class="crm-tab' + (salesTab === 'orders' ? ' active' : '') + '" onclick="setSalesTab(\'orders\')">Orders</button>'
     + '<button type="button" class="crm-tab' + (salesTab === 'gifts' ? ' active' : '') + '" onclick="setSalesTab(\'gifts\')">Complimentary</button>'
     + '<button type="button" class="crm-tab' + (salesTab === 'samples' ? ' active' : '') + '" onclick="setSalesTab(\'samples\')">Samples</button>'
+    + '<button type="button" class="crm-tab crm-tab-right' + (salesTab === 'customers' ? ' active' : '') + '" onclick="setSalesTab(\'customers\')">Customers</button>'
     + '</div>';
   h += searchBoxHtml('sales-search', salesQuery, 'setSalesQuery', salesTab === 'customers' ? 'search customers: name, phone, area…' : 'search orders: customer, invoice, items, notes…');
   h += '<div id="sales-tab-body">' + salesTabBodyHtml() + '</div>';
@@ -10748,7 +10746,7 @@ function bivStatSubRowHtml(label, sizes, map, tipFn) {
 }
 // The flavours we sell right now. "Filled bottles at atelier" and the
 // order form only show these; other flavours (trials) stay in the log.
-var SELL_FLAVOURS = ['cardamom sumac', 'orangeblossom'];   // green amber, levant bloom
+var SELL_FLAVOURS = ['cardamom sumac', 'orangeblossom'];   // green amber, white bloom
 function isSellFlavour(f) { return SELL_FLAVOURS.indexOf(String(f || '').trim().toLowerCase()) >= 0; }
 function bivKpisHtml() {
   var b = bivBalances();
@@ -11239,7 +11237,7 @@ function bivKnownSpices() {
 // invoices, bottle inventory, order picker) shows the product name; the
 // brewing side and the sheet keep the spices ("cardamom sumac"), and bottle
 // IDs keep their spice letters (CS).
-var PRODUCT_NAMES = { 'cardamom sumac': 'green amber', 'orangeblossom': 'levant bloom', 'orange blossom': 'levant bloom' };
+var PRODUCT_NAMES = { 'cardamom sumac': 'green amber', 'orangeblossom': 'white bloom', 'orange blossom': 'white bloom' };
 function productName(fl) {
   var k = String(fl || '').trim().toLowerCase();
   return PRODUCT_NAMES[k] || bivFlavourDisplay(fl);
