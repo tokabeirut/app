@@ -8877,8 +8877,11 @@ function hideHistDropdown() {
 function selectHistItem(el, text) {
   el.value = text;
   hideHistDropdown();
+  // A picked suggestion is set from code, so the browser fires no 'change'
+  // for it: send both, or fields that save on change lose the value.
   if (typeof Event === 'function') {
     el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
   }
   el.focus();
 }
@@ -13359,7 +13362,7 @@ function todayBrewPlan() {
 var PLAN_INF_MAX_FLAVORS = 4;
 function planFlavorRowHtml(pid, idx, name, grams) {
   return '<div class="flavor-row">'
-    + '<input type="text" class="fl-name" placeholder="spice" value="' + esc(name || '') + '" data-hist-field="spiceName" autocomplete="off" onchange="setPlanInfFlavor(\'' + pid + '\', ' + idx + ', \'name\', this.value)" />'
+    + '<input type="text" class="fl-name" placeholder="spice" value="' + esc(name || '') + '" data-hist-field="spiceName" autocomplete="off" oninput="setPlanInfFlavor(\'' + pid + '\', ' + idx + ', \'name\', this.value)" onchange="setPlanInfFlavor(\'' + pid + '\', ' + idx + ', \'name\', this.value)" />'
     + '<input type="number" class="fl-g" min="0" step="any" placeholder="e.g. 2" value="' + esc(grams == null ? '' : grams) + '" onchange="setPlanInfFlavor(\'' + pid + '\', ' + idx + ', \'g\', this.value)" />'
     + '<button type="button" class="fl-rm" onclick="removePlanInfFlavor(\'' + pid + '\', ' + idx + ')" title="Remove">&times;</button>'
     + '</div>';
