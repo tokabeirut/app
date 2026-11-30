@@ -10815,9 +10815,22 @@ function bivKpisHtml() {
     h += bivStatSubRowHtml(productName(fl), sizes, netBySize).replace('class="biv-summary-grid biv-stat-subrow"',
       'class="biv-summary-grid biv-stat-subrow biv-fold-row" onclick="bivToggleFlavour(\'' + esc(fl).replace(/'/g, "\\'") + '\')"')
       .replace('<div class="biv-stat-sublabel">', '<div class="biv-stat-sublabel"><span class="biv-tri' + (open ? ' open' : '') + '">&#9656;</span>');
-    if (open) h += bivFlavourBottlingsHtml(fl, sizes);
+    if (open) h += bivFlavourBottlingsHtml(fl, sizes, 'atelier');
   }
-  h += bivStatRowHtml('Filled bottles at Veloz', sizes, filledVeloz);
+  // "Filled bottles at Veloz": folds open per flavour, then per batch, like the atelier.
+  var vzOpen = bivVelozOpen();
+  h += bivStatRowHtml('Filled bottles at Veloz', sizes, filledVeloz).replace('class="biv-summary-grid biv-stat-row"',
+    'class="biv-summary-grid biv-stat-row biv-fold-row" onclick="bivToggleVeloz()" title="Show the breakdown per flavour"')
+    .replace('<div class="biv-stat-label">', '<div class="biv-stat-label"><span class="biv-tri' + (vzOpen ? ' open' : '') + '">&#9656;</span>');
+  var vzFl = Object.keys(b.velozByFlavourSize).filter(function (f) { return sizes.some(function (sz) { return (b.velozByFlavourSize[f][sz] || 0) > 0; }); })
+    .sort(function (a, c) { return bivFlavourRank(a) - bivFlavourRank(c); });
+  for (var vj = 0; vzOpen && vj < vzFl.length; vj++) {
+    var vf = vzFl[vj], vOpen = !!bivOpenVelozFlavours()[vf];
+    h += bivStatSubRowHtml(productName(vf), sizes, b.velozByFlavourSize[vf]).replace('class="biv-summary-grid biv-stat-subrow"',
+      'class="biv-summary-grid biv-stat-subrow biv-fold-row" onclick="bivToggleVelozFlavour(\'' + esc(vf).replace(/'/g, "\\'") + '\')"')
+      .replace('<div class="biv-stat-sublabel">', '<div class="biv-stat-sublabel"><span class="biv-tri' + (vOpen ? ' open' : '') + '">&#9656;</span>');
+    if (vOpen) h += bivFlavourBottlingsHtml(vf, sizes, 'veloz');
+  }
   h += bivStatRowHtml('Sold bottles', sizes, b.sold);
   h += bivStatRowHtml('Consumed bottles', sizes, b.consumed);
   h += '</div>';
@@ -10839,6 +10852,11 @@ function flavoursAllOpen(b) {
   return fls.length > 0 && fls.every(function (f) { return o[f]; });
 }
 function bivFilledOpen() { return lsGet('toka_biv_filled_open') === '1'; }
+// Same folding for "filled bottles at Veloz", remembered separately.
+function bivVelozOpen() { return lsGet('toka_biv_veloz_open') === '1'; }
+function bivToggleVeloz() { lsSet('toka_biv_veloz_open', bivVelozOpen() ? '0' : '1'); renderBottleInventory(); }
+function bivOpenVelozFlavours() { try { return JSON.parse(lsGet('toka_biv_open_vz_flavours') || '{}') || {}; } catch (e) { return {}; } }
+function bivToggleVelozFlavour(fl) { var o = bivOpenVelozFlavours(); if (o[fl]) delete o[fl]; else o[fl] = 1; lsSet('toka_biv_open_vz_flavours', JSON.stringify(o)); renderBottleInventory(); }
 function bivToggleAllFlavours() {
   lsSet('toka_biv_filled_open', bivFilledOpen() ? '0' : '1');
   renderBottleInventory();
@@ -11100,9 +11118,13 @@ function bivParseBatch(v) {
   var p = String(v || '').split('||');
   return { bottling: p[0] || '', flavour: p[1] || '', size: p[2] || '' };
 }
-function bivFlavourBottlingsHtml(fl, sizes) {
-  // Only bottlings of this flavour that still have bottles left.
-  var list = bivBottlings().filter(function (g) { return String(g.flavour).toLowerCase() === String(fl).toLowerCase() && sizes.some(function (sz) { return (g.left[sz] || 0) > 0; }); });
+// loc: 'atelier' (under "filled bottles at atelier") or 'veloz' (under
+// "filled bottles at Veloz"): the bottles of each batch at that place.
+function bivFlavourBottlingsHtml(fl, sizes, loc) {
+  loc = loc || 'atelier';
+  function at(g, sz) { return (g.at ? g.at[loc][sz] : g.left[sz]) || 0; }
+  // Only bottlings of this flavour that still have bottles there.
+  var list = bivBottlings().filter(function (g) { return String(g.flavour).toLowerCase() === String(fl).toLowerCase() && sizes.some(function (sz) { return at(g, sz) > 0; }); });
   var h = '';
   list.forEach(function (g) {
     // The bottling it came from: same ID, or one bottle of that group
@@ -11112,12 +11134,7 @@ function bivFlavourBottlingsHtml(fl, sizes) {
     h += '<div class="biv-summary-grid biv-stat-btlrow' + (bo ? ' biv-btl-link' : '') + '"'
       + (bo ? ' onclick="gotoBottle(\'' + esc(bo.uid) + '\')" title="Open ' + esc(g.ids.join(', ')) + ' on the Bottling page"' : (g.ids.length > 1 ? ' title="' + esc(g.ids.join(', ')) + '"' : ''))
       + '><div class="biv-stat-btllabel">' + lab + '</div>';
-    // At the atelier (this list sits under "filled bottles at atelier"); bottles
-    // of this batch at Veloz are added in grey.
-    for (var j = 0; j < sizes.length; j++) {
-      var atl = (g.at && g.at.atelier[sizes[j]]) || 0, vzl = (g.at && g.at.veloz[sizes[j]]) || 0;
-      h += '<div class="biv-stat-btlval">' + (atl > 0 ? fmtNum(atl) : (vzl > 0 ? '0' : '')) + (vzl > 0 ? ' <span class="muted" title="at the Veloz warehouse">+' + fmtNum(vzl) + ' Veloz</span>' : '') + '</div>';
-    }
+    for (var j = 0; j < sizes.length; j++) { var n = at(g, sizes[j]); h += '<div class="biv-stat-btlval">' + (n > 0 ? fmtNum(n) : '') + '</div>'; }
     h += '</div>';
   });
   return h;
