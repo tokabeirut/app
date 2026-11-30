@@ -9314,6 +9314,8 @@ function loadSales(cb) {
     customers = res.customers || [];
     normSales();
     if (res.invoiceSettings) invoiceSettings = res.invoiceSettings;
+    // Veloz stock depends on which orders Veloz delivered: refresh the counts.
+    if (typeof renderBottleInventory === 'function' && bottleInventory && bottleInventory.length) { try { renderBottleInventory(); } catch (e) {} }
     if (cb) cb(null);
   });
 }
@@ -10645,7 +10647,7 @@ function bivBalances() {
   // Same two tallies, but keyed by flavour THEN size, so the flavour
   // breakdown can be shown split into the same Small/Big columns as every
   // other row in the stat table (see bivStatSubRowHtml).
-  var filledByFlavourSize = {}, consumedByFlavourSize = {}, checkByFlavourSize = {};
+  var filledByFlavourSize = {}, consumedByFlavourSize = {}, checkByFlavourSize = {}, velozByFlavourSize = {};
   for (var i = 0; i < bottleInventory.length; i++) {
     var e = bottleInventory[i];
     var q = parseFloat(e.qty) || 0;
@@ -10657,6 +10659,11 @@ function bivBalances() {
     // bottles (broken, lost, elsewhere) are tracked in the ledger but
     // deliberately excluded from every headline pool.
     var stage = e.stage || 'depot';
+    // Delivered by Veloz from its warehouse: off the Veloz stock.
+    if ((stage === 'sold' || stage === 'consumed') && isVelozSoldRow(e)) {
+      velozByFlavourSize[fcat] = velozByFlavourSize[fcat] || {};
+      velozByFlavourSize[fcat][scat] = (velozByFlavourSize[fcat][scat] || 0) - Math.abs(q);
+    }
     if (stage === 'filled') {
       filledEvents[scat] = (filledEvents[scat] || 0) + q;
       filledEventsByFlavour[fcat] = (filledEventsByFlavour[fcat] || 0) + q;
@@ -10690,6 +10697,10 @@ function bivBalances() {
       // app had, for one bottling (+ more in the fridge, − fewer).
       checkByFlavourSize[fcat] = checkByFlavourSize[fcat] || {};
       checkByFlavourSize[fcat][scat] = (checkByFlavourSize[fcat][scat] || 0) + q;
+    } else if (stage === 'veloz') {
+      // Filled bottles moved to (+) or back from (−) the Veloz warehouse.
+      velozByFlavourSize[fcat] = velozByFlavourSize[fcat] || {};
+      velozByFlavourSize[fcat][scat] = (velozByFlavourSize[fcat][scat] || 0) + q;
     } else if (stage === 'other') {
       // untracked in the headline totals
     } else {
@@ -10698,7 +10709,7 @@ function bivBalances() {
       if (q >= 0) add(depotIn, scat, q); else add(depotOut, scat, -q);
     }
   }
-  return { received: received, depot: depot, atelierEmpty: atelierEmpty, filledEvents: filledEvents, consumed: consumed, filledEventsByFlavour: filledEventsByFlavour, consumedByFlavour: consumedByFlavour, filledByFlavourSize: filledByFlavourSize, consumedByFlavourSize: consumedByFlavourSize, depotIn: depotIn, depotOut: depotOut, atelierIn: atelierIn, atelierOut: atelierOut, recycled: recycled, sold: sold, soldByFlavourSize: soldByFlavourSize, checkByFlavourSize: checkByFlavourSize };
+  return { received: received, depot: depot, atelierEmpty: atelierEmpty, filledEvents: filledEvents, consumed: consumed, filledEventsByFlavour: filledEventsByFlavour, consumedByFlavour: consumedByFlavour, filledByFlavourSize: filledByFlavourSize, consumedByFlavourSize: consumedByFlavourSize, depotIn: depotIn, depotOut: depotOut, atelierIn: atelierIn, atelierOut: atelierOut, recycled: recycled, sold: sold, soldByFlavourSize: soldByFlavourSize, checkByFlavourSize: checkByFlavourSize, velozByFlavourSize: velozByFlavourSize };
 }
 function bivSizeList(b) {
   // Known sizes always show first (even at zero), then any extra category
@@ -10760,12 +10771,14 @@ function isSellFlavour(f) { return SELL_FLAVOURS.indexOf(String(f || '').trim().
 function bivKpisHtml() {
   var b = bivBalances();
   var sizes = bivSizeList(b);
-  var filledAtelierNet = {}, i;
+  var filledAtelierNet = {}, filledVeloz = {}, i;
   for (i = 0; i < sizes.length; i++) {
     var s = sizes[i];
-    filledAtelierNet[s] = 0;
+    filledAtelierNet[s] = 0; filledVeloz[s] = 0;
     SELL_FLAVOURS.forEach(function (f) {
-      filledAtelierNet[s] += ((b.filledByFlavourSize[f] || {})[s] || 0) - ((b.consumedByFlavourSize[f] || {})[s] || 0) - ((b.soldByFlavourSize[f] || {})[s] || 0) + ((b.checkByFlavourSize[f] || {})[s] || 0);
+      var vz = (b.velozByFlavourSize[f] || {})[s] || 0;
+      filledVeloz[s] += vz;
+      filledAtelierNet[s] += ((b.filledByFlavourSize[f] || {})[s] || 0) - ((b.consumedByFlavourSize[f] || {})[s] || 0) - ((b.soldByFlavourSize[f] || {})[s] || 0) + ((b.checkByFlavourSize[f] || {})[s] || 0) - vz;
     });
   }
   var h = '<div class="an-section"><div class="sec-title">Bottle count</div>';
@@ -10792,7 +10805,7 @@ function bivKpisHtml() {
     var netBySize = {};
     for (var k = 0; k < sizes.length; k++) {
       var sz = sizes[k];
-      netBySize[sz] = (filledBySize[sz] || 0) - (consumedBySize[sz] || 0) - (soldBySize[sz] || 0) + ((b.checkByFlavourSize[fl] || {})[sz] || 0);
+      netBySize[sz] = (filledBySize[sz] || 0) - (consumedBySize[sz] || 0) - (soldBySize[sz] || 0) + ((b.checkByFlavourSize[fl] || {})[sz] || 0) - ((b.velozByFlavourSize[fl] || {})[sz] || 0);
     }
     var open = !!bivOpenFlavours()[fl];
     h += bivStatSubRowHtml(productName(fl), sizes, netBySize).replace('class="biv-summary-grid biv-stat-subrow"',
@@ -10800,6 +10813,7 @@ function bivKpisHtml() {
       .replace('<div class="biv-stat-sublabel">', '<div class="biv-stat-sublabel"><span class="biv-tri' + (open ? ' open' : '') + '">&#9656;</span>');
     if (open) h += bivFlavourBottlingsHtml(fl, sizes);
   }
+  h += bivStatRowHtml('Filled bottles at Veloz', sizes, filledVeloz);
   h += bivStatRowHtml('Sold bottles', sizes, b.sold);
   h += bivStatRowHtml('Consumed bottles', sizes, b.consumed);
   h += '</div>';
@@ -11122,8 +11136,23 @@ var BIV_MOVES = [
   ['depot', 'depot \u2022 empty bottles sitting at the depot', 'e.g. new delivery to Karl’s depot'],
   ['atelier', 'atelier \u2022 empty bottles brought to the atelier', 'e.g. brought back by Claire from the depot'],
   ['filled', 'filled \u2022 bottled kombucha at the atelier, ready to sell', 'optional'],
-  ['consumed', 'consumed \u2022 used up without a sale: tasted, given away, tested, broken', 'e.g. gave to Kevin, broke an empty one']
+  ['consumed', 'consumed \u2022 used up without a sale: tasted, given away, tested, broken', 'e.g. gave to Kevin, broke an empty one'],
+  ['veloz-in', 'to Veloz \u2022 filled bottles brought to the Veloz warehouse', 'optional'],
+  ['veloz-out', 'back from Veloz \u2022 filled bottles taken back to the atelier', 'optional']
 ];
+/* ---- Veloz (delivery service) stock ----
+   Filled bottles kept at the Veloz warehouse are still our stock: a
+   'veloz' row moves them there (+N, "to Veloz") or back (−N, "back from
+   Veloz"); it doesn't change a batch's count. Orders Veloz delivers
+   (a Veloz reference, or a Shopify delivery order) from VELOZ_FROM on come
+   out of the Veloz stock; everything else out of the atelier. */
+var VELOZ_FROM = '2026-11-23';
+function isVelozSoldRow(e) {
+  if (!e || (e.stage !== 'sold' && e.stage !== 'consumed') || !e.orderId || String(e.date || '') < VELOZ_FROM) return false;
+  var o = typeof findOrder === 'function' ? findOrder(e.orderId) : null;
+  if (!o) return false;
+  return /veloz/i.test(o.courierRef || '') || (!!o.shopifyOrder && String(o.delivery || '').toLowerCase() === 'delivery');
+}
 // Consumed: besides a batch, the picker offers "empty" (a broken empty
 // bottle, one used for a test…). Picking it shows the Size box; it saves a
 // 'consumed-empty' row: off the empty stock at the atelier, not off a batch.
@@ -11186,7 +11215,7 @@ function bivActiveFlavours() {
 }
 function bivMoveChanged() {
   var mv = val('biv-move');
-  var needsFlavour = (mv === 'filled' || mv === 'consumed');
+  var needsFlavour = (mv === 'filled' || mv === 'consumed' || mv === 'veloz-in' || mv === 'veloz-out');
   document.getElementById('biv-mv-flavour-row').style.display = needsFlavour ? '' : 'none';
   document.getElementById('biv-mv-size-row').style.display = '';
   var fsel = document.getElementById('biv-mv-flavour');
@@ -11241,6 +11270,7 @@ function bivAddMovement() {
   else if (mv === 'consumed') body = { action: 'createBottleInvEntry', entry: { stage: 'consumed', size: size, date: date, flavour: flavour, bottling: bottling, qty: -qty, notes: notes } };
   // An empty bottle used up (broken, a test…): leaves the empty stock at the atelier.
   else if (mv === 'consumed-empty') body = { action: 'createBottleInvEntry', entry: { stage: 'consumed-empty', size: size, date: date, flavour: flavour, qty: -qty, notes: notes } };
+  else if (mv === 'veloz-in' || mv === 'veloz-out') body = { action: 'createBottleInvEntry', entry: { stage: 'veloz', size: size, date: date, flavour: flavour.toLowerCase(), qty: mv === 'veloz-in' ? qty : -qty, notes: notes } };
   else return;
   setSyncStatus('saving', 'saving…');
   apiPost(body, function (err, res) {
@@ -11259,6 +11289,7 @@ function bivStageLabel(stage) {
   if (stage === 'sold') return 'sold';
   if (stage === 'other') return 'other';
   if (stage === 'check') return 'stock check';
+  if (stage === 'veloz') return 'Veloz';
   return 'depot';
 }
 // Rank helpers purely for sort order (see bivSortedLog) — not tied to the
@@ -11424,7 +11455,7 @@ function bivFlavourRank(flavour) {
 // Top to bottom within a day: Recycled, Sold, Consumed, Filled, Atelier,
 // Other, Depot (an empty stage counts as Depot).
 function bivStageRank(stage) {
-  var order = ['check', 'recycled', 'sold', 'consumed', 'consumed-empty', 'filled', 'atelier', 'other', 'depot'];   // stock check on top of its day
+  var order = ['check', 'recycled', 'sold', 'consumed', 'consumed-empty', 'filled', 'veloz', 'atelier', 'other', 'depot'];   // stock check on top of its day
   var i = order.indexOf(stage || 'depot');
   return i < 0 ? order.length : i;
 }
