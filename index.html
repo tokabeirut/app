@@ -11296,10 +11296,10 @@ function bivBottleFlavourName(b) {
 function bivBottleForIds(ids) {
   var id0 = ids[0] || '';
   if (!id0) return null;
-  for (var i = 0; i < bottles.length; i++) {
-    var bid = String(bottles[i].bottleId || '');
-    if (bid === id0 || bid.indexOf(id0 + '-') === 0) return bottles[i];
-  }
+  // An exact name wins: "BTL-20261123-375" must not pick "BTL-20261123-375-O".
+  for (var i = 0; i < bottles.length; i++) if (String(bottles[i].bottleId || '') === id0) return bottles[i];
+  // Old group names only: "BTL-x" standing for "BTL-x-1", "BTL-x-2"…
+  for (var j = 0; j < bottles.length; j++) if (/^-\d+$/.test(String(bottles[j].bottleId || '').slice(id0.length)) && String(bottles[j].bottleId || '').indexOf(id0) === 0) return bottles[j];
   return null;
 }
 // Keeps the flavour of each automatic "Filled" row in step with its
