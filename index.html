@@ -11031,11 +11031,7 @@ function bivFlavourBottlingsHtml(fl, sizes) {
   list.forEach(function (g) {
     // The bottling it came from: same ID, or one bottle of that group
     // (BTL-…-CS is the group of BTL-…-CS-01, -02, …).
-    var bo = null, id0 = g.ids[0] || '';
-    if (id0) for (var i = 0; i < bottles.length; i++) {
-      var bid = String(bottles[i].bottleId || '');
-      if (bid === id0 || bid.indexOf(id0 + '-') === 0) { bo = bottles[i]; break; }
-    }
+    var bo = bivBottleForIds(g.ids);   // exact name first (see bivBottleForIds)
     var lab = '<span class="biv-btl-date">' + esc(fmtDate(g.date)) + '</span><span class="biv-btl-id">' + esc(bivBottlingName(g)) + '</span>';
     h += '<div class="biv-summary-grid biv-stat-btlrow' + (bo ? ' biv-btl-link' : '') + '"'
       + (bo ? ' onclick="gotoBottle(\'' + esc(bo.uid) + '\')" title="Open ' + esc(g.ids.join(', ')) + ' on the Bottling page"' : (g.ids.length > 1 ? ' title="' + esc(g.ids.join(', ')) + '"' : ''))
