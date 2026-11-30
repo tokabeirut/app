@@ -15793,7 +15793,7 @@ function renderSyrupCard() {
   var el = document.getElementById('syrup-card'); if (!el) return;
   var r = syrupRecipe || {};
   function fld(label, key, unit) {
-    return '<div class="recipe-field"><label>' + label + '</label><div class="recipe-inp"><input type="number" min="0" step="any" id="syr-' + key + '" value="' + esc(r[key] == null ? '' : r[key]) + '" onchange="saveSyrupRecipe()" /><span>' + unit + '</span></div></div>';
+    return '<div class="recipe-field"><label>' + label + '</label><div class="recipe-inp"><input type="number" min="0" step="any" id="syr-' + key + '" value="' + esc(r[key] == null ? '' : r[key]) + '" onchange="saveSyrupRecipe(\'' + key + '\')" /><span>' + unit + '</span></div></div>';
   }
   el.innerHTML = '<div class="an-section"><div class="sec-title">Sugar syrup</div>'
     + '<div class="sec-note">The syrup used at bottling. Bottling sugar in ml of syrup is turned into grams of sugar with it.</div>'
@@ -15828,9 +15828,21 @@ function syrupCalcText() {
   var gpm = syrupGPerMl();
   return gpm ? esc('1 ml syrup = ' + fmtNum(Math.round(gpm * 1000) / 1000) + ' g sugar') : 'Fill in water, sugar and total weight to get the sugar per ml.';
 }
-function saveSyrupRecipe() {
+// Changing one amount scales the other two with it, so the ratio stays the same.
+function saveSyrupRecipe(changed) {
   var prev = syrupRecipe;
   var next = { waterMl: val('syr-waterMl').trim(), sugarG: val('syr-sugarG').trim(), totalMl: val('syr-totalMl').trim(), method: SYRUP_FMT };
+  var oldV = parseFloat(prev && prev[changed]), newV = parseFloat(next[changed]);
+  if (changed && oldV > 0 && newV > 0 && oldV !== newV) {
+    var f = newV / oldV;
+    ['waterMl', 'sugarG', 'totalMl'].forEach(function (k) {
+      if (k === changed) return;
+      var o = parseFloat(prev[k]); if (!(o > 0)) return;
+      var v = Math.round(o * f * 10) / 10;
+      next[k] = String(v);
+      var inp = document.getElementById('syr-' + k); if (inp) inp.value = next[k];
+    });
+  }
   syrupRecipe = next;
   // Only the calculation and method text are refreshed (not the inputs), so
   // the field you tab into keeps its focus.
