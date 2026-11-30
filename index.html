@@ -11660,6 +11660,23 @@ function bivLogTableHtml() {
     if (aphroHost[e.id] && shown[aphroHost[e.id]]) continue;   // drawn under its bottling
     units.push({ e: e, sub: pairs.autoOf[e.id] || null, extras: aphroUnder[e.id] });
   }
+  // Main lines sorted by date (newest first), flavour, size, notes; the lines
+  // drawn under a main line (empties used, aphrometer) go with it.
+  units.forEach(function (u, k) { u.k = k; });
+  units.sort(function (x, y) {
+    var a = x.e, b = y.e;
+    var da = String(a.date || ''), db = String(b.date || '');
+    if (da !== db) return da < db ? 1 : -1;
+    var fla = String(a.flavour || '').trim(), flb = String(b.flavour || '').trim();
+    var fa = fla ? bivFlavourRank(fla) : 99, fb = flb ? bivFlavourRank(flb) : 99;   // no flavour last
+    if (fa !== fb) return fa - fb;
+    if (fla !== flb) return fla.localeCompare(flb);
+    var sa = bivSizeRank(String(a.size || '').toLowerCase()), sb = bivSizeRank(String(b.size || '').toLowerCase());
+    if (sa !== sb) return sa - sb;
+    var na = String(a.notes || ''), nb = String(b.notes || '');
+    if (na !== nb) return na.localeCompare(nb);
+    return x.k - y.k;
+  });
   var rows = '', prevDate = null;
   units.forEach(function (u, ix) {
     rows += bivRowHtml(u.e, u.sub, prevDate !== null && String(u.e.date) !== prevDate, u.extras);
