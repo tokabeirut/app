@@ -407,6 +407,11 @@
   .biv-tri.open { -webkit-transform: rotate(90deg); transform: rotate(90deg); }
   .biv-stat-label .biv-tri { margin-left: -16px; width: 16px; }
   .biv-stat-btlrow { padding: 2px 0; }
+  /* Under "ready to sell": the place (atelier / Veloz) one step in, its
+     flavours and batches one step further. */
+  .biv-place-row .biv-stat-sublabel { font-style: normal; color: var(--ink-soft, var(--ink)); }
+  .biv-deep .biv-stat-sublabel { padding-left: 40px; }
+  .biv-stat-btlrow.biv-deep .biv-stat-btllabel { padding-left: 60px; }
   /* Light highlight on hover so a number is easy to match to its row. */
   .biv-stat-row:not(.biv-stat-head):hover, .biv-stat-subrow:hover, .biv-stat-btlrow:hover { background: var(--terra-pale); }
   .biv-stat-btllabel { font-size: 0.72rem; color: var(--ink-faint); padding-left: 40px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -10822,43 +10827,42 @@ function bivKpisHtml() {
       .replace('<div class="biv-stat-sublabel">', '<div class="biv-stat-sublabel"><span class="biv-tri' + (wfOpen ? ' open' : '') + '">&#9656;</span>');
     if (wfOpen) h += bivFlavourBottlingsHtml(wf, sizes, 'waiting');
   }
-  var allOpen = bivFilledOpen();
-  h += bivStatRowHtml('Ready to sell \u00b7 atelier', sizes, filledAtelierNet).replace('class="biv-summary-grid biv-stat-row"',
-    'class="biv-summary-grid biv-stat-row biv-fold-row" onclick="bivToggleAllFlavours()" title="Show the breakdown per flavour"')
-    .replace('<div class="biv-stat-label">', '<div class="biv-stat-label"><span class="biv-tri' + (allOpen ? ' open' : '') + '">&#9656;</span>');
-  // Remaining filled stock by flavour (fills minus consumption), split into
-  // the same Small/Big columns as every other row so it lines up under
-  // "Filled bottles at atelier" — the row it's a breakdown of.
-  var flavours = Object.keys(b.filledEventsByFlavour).filter(isSellFlavour).sort(function (a, c) { return bivFlavourRank(a) - bivFlavourRank(c); });
-  for (var j = 0; allOpen && j < flavours.length; j++) {
-    var fl = flavours[j];
-    var filledBySize = b.filledByFlavourSize[fl] || {};
-    var consumedBySize = b.consumedByFlavourSize[fl] || {};
-    var soldBySize = b.soldByFlavourSize[fl] || {};
-    var netBySize = {};
-    for (var k = 0; k < sizes.length; k++) {
-      var sz = sizes[k];
-      netBySize[sz] = (filledBySize[sz] || 0) - (consumedBySize[sz] || 0) - (soldBySize[sz] || 0) + ((b.checkByFlavourSize[fl] || {})[sz] || 0) - ((b.velozByFlavourSize[fl] || {})[sz] || 0) - ((b.waitingByFlavourSize[fl] || {})[sz] || 0);
-    }
-    var open = !!bivOpenFlavours()[fl];
-    h += bivStatSubRowHtml(productName(fl), sizes, netBySize).replace('class="biv-summary-grid biv-stat-subrow"',
-      'class="biv-summary-grid biv-stat-subrow biv-fold-row" onclick="bivToggleFlavour(\'' + esc(fl).replace(/'/g, "\\'") + '\')"')
-      .replace('<div class="biv-stat-sublabel">', '<div class="biv-stat-sublabel"><span class="biv-tri' + (open ? ' open' : '') + '">&#9656;</span>');
-    if (open) h += bivFlavourBottlingsHtml(fl, sizes, 'atelier');
+  // "Ready to sell": approved bottles, folding open into where they are
+  // (atelier / Veloz), then per flavour, then per batch.
+  var readyOpen = lsGet('toka_biv_ready_open') === '1', readyTot = {};
+  sizes.forEach(function (sz) { readyTot[sz] = (filledAtelierNet[sz] || 0) + (filledVeloz[sz] || 0); });
+  h += bivStatRowHtml('Ready to sell', sizes, readyTot).replace('class="biv-summary-grid biv-stat-row"',
+    'class="biv-summary-grid biv-stat-row biv-fold-row" onclick="bivToggleReady()" title="Show where they are: atelier / Veloz"')
+    .replace('<div class="biv-stat-label">', '<div class="biv-stat-label"><span class="biv-tri' + (readyOpen ? ' open' : '') + '">&#9656;</span>');
+  // One place (atelier / Veloz): its own line, then per flavour, then per batch.
+  function placeHtml(label, tot, isOpen, toggleFn, flMap, flOpenMap, flToggleFn, loc) {
+    var out = bivStatSubRowHtml(label, sizes, tot).replace('class="biv-summary-grid biv-stat-subrow"',
+      'class="biv-summary-grid biv-stat-subrow biv-place-row biv-fold-row" onclick="' + toggleFn + '()"')
+      .replace('<div class="biv-stat-sublabel">', '<div class="biv-stat-sublabel"><span class="biv-tri' + (isOpen ? ' open' : '') + '">&#9656;</span>');
+    if (!isOpen) return out;
+    Object.keys(flMap).filter(function (f) { return isSellFlavour(f) && sizes.some(function (sz) { return (flMap[f][sz] || 0) > 0; }); })
+      .sort(function (a, c) { return bivFlavourRank(a) - bivFlavourRank(c); })
+      .forEach(function (f) {
+        var fo = !!flOpenMap[f];
+        out += bivStatSubRowHtml(productName(f), sizes, flMap[f]).replace('class="biv-summary-grid biv-stat-subrow"',
+          'class="biv-summary-grid biv-stat-subrow biv-deep biv-fold-row" onclick="' + flToggleFn + '(\'' + esc(f).replace(/'/g, "\\'") + '\')"')
+          .replace('<div class="biv-stat-sublabel">', '<div class="biv-stat-sublabel"><span class="biv-tri' + (fo ? ' open' : '') + '">&#9656;</span>');
+        if (fo) out += bivFlavourBottlingsHtml(f, sizes, loc).replace(/biv-stat-btlrow/g, 'biv-stat-btlrow biv-deep');
+      });
+    return out;
   }
-  // "Filled bottles at Veloz": folds open per flavour, then per batch, like the atelier.
-  var vzOpen = bivVelozOpen();
-  h += bivStatRowHtml('Ready to sell \u00b7 Veloz', sizes, filledVeloz).replace('class="biv-summary-grid biv-stat-row"',
-    'class="biv-summary-grid biv-stat-row biv-fold-row" onclick="bivToggleVeloz()" title="Show the breakdown per flavour"')
-    .replace('<div class="biv-stat-label">', '<div class="biv-stat-label"><span class="biv-tri' + (vzOpen ? ' open' : '') + '">&#9656;</span>');
-  var vzFl = Object.keys(b.velozByFlavourSize).filter(function (f) { return isSellFlavour(f) && sizes.some(function (sz) { return (b.velozByFlavourSize[f][sz] || 0) > 0; }); })
-    .sort(function (a, c) { return bivFlavourRank(a) - bivFlavourRank(c); });
-  for (var vj = 0; vzOpen && vj < vzFl.length; vj++) {
-    var vf = vzFl[vj], vOpen = !!bivOpenVelozFlavours()[vf];
-    h += bivStatSubRowHtml(productName(vf), sizes, b.velozByFlavourSize[vf]).replace('class="biv-summary-grid biv-stat-subrow"',
-      'class="biv-summary-grid biv-stat-subrow biv-fold-row" onclick="bivToggleVelozFlavour(\'' + esc(vf).replace(/'/g, "\\'") + '\')"')
-      .replace('<div class="biv-stat-sublabel">', '<div class="biv-stat-sublabel"><span class="biv-tri' + (vOpen ? ' open' : '') + '">&#9656;</span>');
-    if (vOpen) h += bivFlavourBottlingsHtml(vf, sizes, 'veloz');
+  if (readyOpen) {
+    // Per flavour at the atelier: fills minus consumption, checks, Veloz and not-yet-approved.
+    var atFl = {};
+    Object.keys(b.filledEventsByFlavour).filter(isSellFlavour).forEach(function (fl) {
+      atFl[fl] = {};
+      sizes.forEach(function (sz) {
+        atFl[fl][sz] = ((b.filledByFlavourSize[fl] || {})[sz] || 0) - ((b.consumedByFlavourSize[fl] || {})[sz] || 0) - ((b.soldByFlavourSize[fl] || {})[sz] || 0)
+          + ((b.checkByFlavourSize[fl] || {})[sz] || 0) - ((b.velozByFlavourSize[fl] || {})[sz] || 0) - ((b.waitingByFlavourSize[fl] || {})[sz] || 0);
+      });
+    });
+    h += placeHtml('atelier', filledAtelierNet, bivFilledOpen(), 'bivToggleAllFlavours', atFl, bivOpenFlavours(), 'bivToggleFlavour', 'atelier');
+    h += placeHtml('Veloz', filledVeloz, bivVelozOpen(), 'bivToggleVeloz', b.velozByFlavourSize, bivOpenVelozFlavours(), 'bivToggleVelozFlavour', 'veloz');
   }
   // Sold / consumed: only the flavours we sell, like the rows above.
   function sellOnly(m) { var o = {}; Object.keys(m).filter(isSellFlavour).forEach(function (f) { sizes.forEach(function (sz) { o[sz] = (o[sz] || 0) + ((m[f] || {})[sz] || 0); }); }); return o; }
@@ -10885,6 +10889,7 @@ function flavoursAllOpen(b) {
 function bivFilledOpen() { return lsGet('toka_biv_filled_open') === '1'; }
 function bivOpenWaitFlavours() { try { return JSON.parse(lsGet('toka_biv_open_wait_flavours') || '{}') || {}; } catch (e) { return {}; } }
 function bivToggleWaitFlavour(fl) { var o = bivOpenWaitFlavours(); if (o[fl]) delete o[fl]; else o[fl] = 1; lsSet('toka_biv_open_wait_flavours', JSON.stringify(o)); renderBottleInventory(); }
+function bivToggleReady() { lsSet('toka_biv_ready_open', lsGet('toka_biv_ready_open') === '1' ? '0' : '1'); renderBottleInventory(); }
 function bivToggleWaiting() { lsSet('toka_biv_wait_open', lsGet('toka_biv_wait_open') === '1' ? '0' : '1'); renderBottleInventory(); }
 // Approve a batch for sale: stamps today's fridge date (same as checking it
 // off in "Put bottles in the fridge"), then it counts as stock at the atelier.
