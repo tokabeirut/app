@@ -11719,13 +11719,15 @@ function bivLogTableHtml() {
     if (aphroHost[e.id] && shown[aphroHost[e.id]]) continue;   // drawn under its bottling
     units.push({ e: e, sub: pairs.autoOf[e.id] || null, extras: aphroUnder[e.id] });
   }
-  // Main lines sorted by date (newest first), flavour, size, notes; the lines
+  // Main lines sorted by date (newest first), stage, flavour, size, notes; the lines
   // drawn under a main line (empties used, aphrometer) go with it.
   units.forEach(function (u, k) { u.k = k; });
   units.sort(function (x, y) {
     var a = x.e, b = y.e;
     var da = String(a.date || ''), db = String(b.date || '');
     if (da !== db) return da < db ? 1 : -1;
+    var ga = bivStageRank(a.stage), gb = bivStageRank(b.stage);   // then stage (see bivStageRank)
+    if (ga !== gb) return ga - gb;
     var fla = String(a.flavour || '').trim(), flb = String(b.flavour || '').trim();
     var fa = fla ? bivFlavourRank(fla) : 99, fb = flb ? bivFlavourRank(flb) : 99;   // no flavour last
     if (fa !== fb) return fa - fb;
