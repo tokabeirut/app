@@ -10808,11 +10808,12 @@ function bivKpisHtml() {
   // (no fridge date yet), not stock to sell. Folds open per flavour, then per
   // batch; each batch has a ✓ to approve it.
   var wOpen = lsGet('toka_biv_wait_open') === '1', waitTot = {};
-  Object.keys(b.waitingByFlavourSize).forEach(function (f) { sizes.forEach(function (sz) { waitTot[sz] = (waitTot[sz] || 0) + ((b.waitingByFlavourSize[f] || {})[sz] || 0); }); });
+  // Only the flavours we sell (with a product name, e.g. green amber).
+  Object.keys(b.waitingByFlavourSize).filter(isSellFlavour).forEach(function (f) { sizes.forEach(function (sz) { waitTot[sz] = (waitTot[sz] || 0) + ((b.waitingByFlavourSize[f] || {})[sz] || 0); }); });
   h += bivStatRowHtml('Filled and waiting for approval', sizes, waitTot).replace('class="biv-summary-grid biv-stat-row"',
     'class="biv-summary-grid biv-stat-row biv-fold-row" onclick="bivToggleWaiting()" title="Bottled, still in bottle fermentation: approve a batch to count it as stock to sell"')
     .replace('<div class="biv-stat-label">', '<div class="biv-stat-label"><span class="biv-tri' + (wOpen ? ' open' : '') + '">&#9656;</span>');
-  var wFl = Object.keys(b.waitingByFlavourSize).filter(function (f) { return sizes.some(function (sz) { return (b.waitingByFlavourSize[f][sz] || 0) > 0; }); })
+  var wFl = Object.keys(b.waitingByFlavourSize).filter(function (f) { return isSellFlavour(f) && sizes.some(function (sz) { return (b.waitingByFlavourSize[f][sz] || 0) > 0; }); })
     .sort(function (a, c) { return bivFlavourRank(a) - bivFlavourRank(c) || a.localeCompare(c); });
   for (var wj = 0; wOpen && wj < wFl.length; wj++) {
     var wf = wFl[wj], wfOpen = !!bivOpenWaitFlavours()[wf];
@@ -10850,7 +10851,7 @@ function bivKpisHtml() {
   h += bivStatRowHtml('Filled bottles at Veloz', sizes, filledVeloz).replace('class="biv-summary-grid biv-stat-row"',
     'class="biv-summary-grid biv-stat-row biv-fold-row" onclick="bivToggleVeloz()" title="Show the breakdown per flavour"')
     .replace('<div class="biv-stat-label">', '<div class="biv-stat-label"><span class="biv-tri' + (vzOpen ? ' open' : '') + '">&#9656;</span>');
-  var vzFl = Object.keys(b.velozByFlavourSize).filter(function (f) { return sizes.some(function (sz) { return (b.velozByFlavourSize[f][sz] || 0) > 0; }); })
+  var vzFl = Object.keys(b.velozByFlavourSize).filter(function (f) { return isSellFlavour(f) && sizes.some(function (sz) { return (b.velozByFlavourSize[f][sz] || 0) > 0; }); })
     .sort(function (a, c) { return bivFlavourRank(a) - bivFlavourRank(c); });
   for (var vj = 0; vzOpen && vj < vzFl.length; vj++) {
     var vf = vzFl[vj], vOpen = !!bivOpenVelozFlavours()[vf];
@@ -10859,8 +10860,10 @@ function bivKpisHtml() {
       .replace('<div class="biv-stat-sublabel">', '<div class="biv-stat-sublabel"><span class="biv-tri' + (vOpen ? ' open' : '') + '">&#9656;</span>');
     if (vOpen) h += bivFlavourBottlingsHtml(vf, sizes, 'veloz');
   }
-  h += bivStatRowHtml('Sold bottles', sizes, b.sold);
-  h += bivStatRowHtml('Consumed bottles', sizes, b.consumed);
+  // Sold / consumed: only the flavours we sell, like the rows above.
+  function sellOnly(m) { var o = {}; Object.keys(m).filter(isSellFlavour).forEach(function (f) { sizes.forEach(function (sz) { o[sz] = (o[sz] || 0) + ((m[f] || {})[sz] || 0); }); }); return o; }
+  h += bivStatRowHtml('Sold bottles', sizes, sellOnly(b.soldByFlavourSize));
+  h += bivStatRowHtml('Consumed bottles', sizes, sellOnly(b.consumedByFlavourSize));
   h += '</div>';
   h += '</div>';
   return h;
