@@ -435,6 +435,10 @@
   .biv-form { -webkit-flex: 1 1 260px; flex: 1 1 260px; max-width: 520px; background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; }
   .biv-form .plan-field-row { margin-bottom: 10px; }
   .biv-form .plan-field-label { -webkit-flex-basis: 90px; flex-basis: 90px; }
+  .biv-split { display: -webkit-flex; display: flex; gap: 6px; -webkit-align-items: center; align-items: center; margin-top: 6px; }
+  .biv-split .biv-split-batch { -webkit-flex: 1 1 auto; flex: 1 1 auto; min-width: 0; }
+  .biv-split .biv-split-qty { width: 70px; }
+  .biv-split-add { display: inline-block; margin-top: 6px; background: none; border: none; padding: 0; cursor: pointer; font-size: 0.75rem; }
   .biv-form-title { font-family: 'DM Serif Display', Georgia, serif; font-weight: 400; font-size: 1rem; color: var(--ink); margin-bottom: 12px; }
   .biv-form .btn-primary { width: 100%; margin-top: auto; }
   /* ── FERMENTATION TIMELINE ── */
@@ -8151,7 +8155,13 @@ function startBatchInline(td, rec) {
     el.addEventListener('change', function () { fin0(true); });
     return;
   }
-  el.innerHTML = bivBatchOptionsHtml(rec.bottling || '', rec.flavour || '', rec.size || '', false, rec.size || '');
+  // Batches of this row's size and flavour (bottles left), or "oldest first";
+  // the flavour itself can be changed below.
+  var rfl = String(rec.flavour || '').toLowerCase(), rsz = rec.size || '';
+  var opts = bivBatchPickOptions(rfl, rsz, rec.bottling || '').replace(/value="([^"]*)"/g, function (m0, k) { return 'value="' + k + '||' + esc(rfl) + '||' + esc(rsz) + '"'; });
+  var others = bivActiveFlavours().filter(function (f) { return !bivSameFlavour(f, rfl); })
+    .map(function (f) { var fv = String(f).toLowerCase(); return '<option value="||' + esc(fv) + '||' + esc(rsz) + '">' + esc(productName(fv)) + ' \u2014 oldest first</option>'; }).join('');
+  el.innerHTML = opts + (others ? '<optgroup label="other flavour">' + others + '</optgroup>' : '');
   var curV = el.value;
   mountCellEditor(td, el);
   var done = false;
@@ -11020,6 +11030,27 @@ function bivBatchOptionsHtml(selBottling, selFlavour, selSize, sellOnly, onlySiz
     + (h ? '<optgroup label="' + esc(sellName) + '">' + h + '</optgroup>' : '')
     + (hTrial ? '<optgroup label="trials">' + hTrial + '</optgroup>' : '');
 }
+/* Consumed bottles always name size + flavour; the batch is optional and
+   only offers batches of that same size and flavour with bottles left
+   (oldest first). "oldest first (automatic)" leaves the batch empty, and
+   the app takes the bottles from the oldest batch itself. */
+function bivSameFlavour(a, b) { return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase(); }
+function bivBatchPickOptions(fl, sz, cur) {
+  var szL = String(sz || '').toLowerCase();
+  var h = '<option value=""' + (cur ? '' : ' selected') + '>oldest first (automatic)</option>', found = !cur;
+  bivBottlings().slice().sort(function (a, b) { return String(a.date || '') < String(b.date || '') ? -1 : String(a.date || '') > String(b.date || '') ? 1 : 0; })
+    .forEach(function (g) {
+      if (!bivSameFlavour(g.flavour, fl)) return;
+      var mk = Object.keys(g.made).filter(function (k) { return String(k).toLowerCase() === szL; })[0];
+      if (!mk) return;
+      var left = g.left[mk] || 0, isCur = cur && g.key === cur;
+      if (left <= 0 && !isCur) return;
+      if (isCur) found = true;
+      h += '<option value="' + esc(g.key) + '"' + (isCur ? ' selected' : '') + '>' + esc(bivBottlingName(g) + ' \u00b7 ' + fmtDate(g.date) + ' \u00b7 ' + (left > 0 ? fmtNum(left) + ' left' : 'none left')) + '</option>';
+    });
+  if (!found) h += '<option value="' + esc(cur) + '" selected>' + esc(bivBottlingRefName(cur)) + '</option>';
+  return h;
+}
 function bivParseBatch(v) {
   var p = String(v || '').split('||');
   return { bottling: p[0] || '', flavour: p[1] || '', size: p[2] || '' };
@@ -11103,9 +11134,25 @@ var BIV_EMPTY_PICK = '__empty__';
 function bivEmptyBottleOptionsHtml() {
   return '<optgroup label="no batch"><option value="' + BIV_EMPTY_PICK + '">empty</option></optgroup>';
 }
+// Consumed: size + flavour pick which batches the Batch boxes offer.
 function bivConsumedPickChanged() {
-  if (val('biv-move') !== 'consumed') return;
-  document.getElementById('biv-mv-size-row').style.display = (val('biv-mv-flavour') === BIV_EMPTY_PICK) ? '' : 'none';
+  var row = document.getElementById('biv-mv-batch-row');
+  var on = val('biv-move') === 'consumed' && val('biv-mv-flavour') !== BIV_EMPTY_PICK;
+  if (row) row.style.display = on ? '' : 'none';
+  if (!on) return;
+  var fl = val('biv-mv-flavour'), sz = val('biv-mv-size');
+  document.getElementById('biv-mv-batch').innerHTML = bivBatchPickOptions(fl, sz, '');
+  document.querySelectorAll('#biv-mv-splits .biv-split-batch').forEach(function (s) { s.innerHTML = bivBatchPickOptions(fl, sz, ''); });
+}
+// Split one consumption over several batches: each extra batch gets its own
+// quantity and becomes its own line in the log.
+function bivAddSplit() {
+  var box = document.getElementById('biv-mv-splits');
+  var d = document.createElement('div'); d.className = 'biv-split';
+  d.innerHTML = '<select class="biv-split-batch">' + bivBatchPickOptions(val('biv-mv-flavour'), val('biv-mv-size'), '') + '</select>'
+    + '<input type="number" min="1" step="1" class="biv-split-qty" placeholder="qty" />'
+    + '<button type="button" class="del-btn" title="Remove" onclick="this.parentNode.remove()">&times;</button>';
+  box.appendChild(d);
 }   // no "recycled" anymore: bottles aren't recycled (old recycled rows stay in the log)
 function bivAddFormsHtml() {
   var today = todayISO();
@@ -11114,9 +11161,11 @@ function bivAddFormsHtml() {
     + '<div class="biv-form biv-form-single">'
     + '<div class="plan-field-row"><label class="plan-field-label">Movement</label><div class="plan-field-input"><select id="biv-move" onchange="bivMoveChanged()">' + moveOpts + '</select></div></div>'
     + '<div class="plan-field-row"><label class="plan-field-label">Date</label><div class="plan-field-input"><input type="date" id="biv-mv-date" value="' + today + '" /></div></div>'
-    + '<div class="plan-field-row" id="biv-mv-size-row"><label class="plan-field-label">Size</label><div class="plan-field-input"><select id="biv-mv-size">' + bivSizeOptionsHtml() + '</select></div></div>'
+    + '<div class="plan-field-row" id="biv-mv-size-row"><label class="plan-field-label">Size</label><div class="plan-field-input"><select id="biv-mv-size" onchange="bivConsumedPickChanged()">' + bivSizeOptionsHtml() + '</select></div></div>'
     + '<div class="plan-field-row" id="biv-mv-flavour-row" style="display:none"><label class="plan-field-label">Flavour</label><div class="plan-field-input"><select id="biv-mv-flavour" onchange="bivConsumedPickChanged()">' + bivFlavourOptionsHtml() + '</select></div></div>'
     + '<div class="plan-field-row"><label class="plan-field-label">Quantity</label><div class="plan-field-input"><input type="number" min="1" step="1" id="biv-mv-qty" placeholder="e.g. 24" /></div></div>'
+    + '<div class="plan-field-row" id="biv-mv-batch-row" style="display:none"><label class="plan-field-label">Batch</label><div class="plan-field-input"><select id="biv-mv-batch"></select>'
+    + '<div id="biv-mv-splits"></div><button type="button" class="pt-filter-clear-link biv-split-add" onclick="bivAddSplit()">+ split over another batch</button></div></div>'
     + '<div class="plan-field-row"><label class="plan-field-label">Notes</label><div class="plan-field-input"><input type="text" id="biv-mv-notes" placeholder="' + esc(BIV_MOVES[0][2]) + '" /></div></div>'
     + '<button type="button" class="btn-primary" onclick="bivAddMovement()">+ Add</button>'
     + '</div></div></div>';
@@ -11142,20 +11191,14 @@ function bivMoveChanged() {
   var mv = val('biv-move');
   var needsFlavour = (mv === 'filled' || mv === 'consumed');
   document.getElementById('biv-mv-flavour-row').style.display = needsFlavour ? '' : 'none';
-  // Consumed: the batch gives the size, so the size box is hidden.
-  document.getElementById('biv-mv-size-row').style.display = (mv === 'consumed') ? 'none' : '';
-  var lab = document.querySelector('#biv-mv-flavour-row .plan-field-label');
-  if (lab) lab.textContent = (mv === 'consumed') ? 'Batch' : 'Flavour';
+  document.getElementById('biv-mv-size-row').style.display = '';
   var fsel = document.getElementById('biv-mv-flavour');
   if (fsel && needsFlavour) {
-    if (mv === 'consumed') {
-      // Which batch: a bottling with bottles left of this size, or any batch of a flavour.
-      fsel.innerHTML = bivBatchOptionsHtml('', '', '') + bivEmptyBottleOptionsHtml();
-    } else {
-      fsel.innerHTML = bivFlavourOptionsHtml();
-      fsel.value = 'cardamom sumac';
-    }
+    fsel.innerHTML = bivFlavourOptionsHtml() + (mv === 'consumed' ? bivEmptyBottleOptionsHtml() : '');
+    fsel.value = 'cardamom sumac';
   }
+  document.getElementById('biv-mv-splits').innerHTML = '';
+  bivConsumedPickChanged();
   var m = BIV_MOVES.filter(function (x) { return x[0] === mv; })[0];
   if (m) document.getElementById('biv-mv-notes').placeholder = m[2];
 }
@@ -11164,11 +11207,34 @@ function bivAddMovement() {
   var size = val('biv-mv-size');
   var flavour = val('biv-mv-flavour').trim(), bottling = '';
   if (mv === 'consumed' && flavour === BIV_EMPTY_PICK) { mv = 'consumed-empty'; flavour = 'empty'; }
-  else if (mv === 'consumed') { var pb = bivParseBatch(flavour); flavour = String(pb.flavour || '').toLowerCase(); bottling = pb.bottling; size = pb.size || size; }
+  else if (mv === 'consumed') { flavour = flavour.toLowerCase(); bottling = val('biv-mv-batch'); }
   var qty = parseFloat(val('biv-mv-qty'));
   var date = val('biv-mv-date') || todayISO();
   var notes = val('biv-mv-notes').trim();
   if (isNaN(qty) || qty <= 0) { alert('Enter a quantity greater than 0.'); return; }
+  if (mv === 'consumed' && !flavour) { alert('Pick the flavour.'); return; }
+  if (mv === 'consumed') {
+    // One line per batch: the main batch, then any split-off ones.
+    var parts = [{ bottling: bottling, qty: qty }], bad = false;
+    document.querySelectorAll('#biv-mv-splits .biv-split').forEach(function (d) {
+      var q = parseFloat(d.querySelector('.biv-split-qty').value);
+      if (isNaN(q) || q <= 0) { bad = true; return; }
+      parts.push({ bottling: d.querySelector('.biv-split-batch').value, qty: q });
+    });
+    if (bad) { alert('Enter a quantity for every extra batch (or remove it).'); return; }
+    setSyncStatus('saving', 'saving\u2026');
+    (function next(i) {
+      if (i >= parts.length) {
+        document.getElementById('biv-mv-qty').value = ''; document.getElementById('biv-mv-notes').value = ''; document.getElementById('biv-mv-splits').innerHTML = '';
+        setSyncStatus('live', 'connected \u00b7 google sheets'); loadBottleInventory(); return;
+      }
+      apiPost({ action: 'createBottleInvEntry', entry: { stage: 'consumed', size: size, date: date, flavour: flavour, bottling: parts[i].bottling, qty: -parts[i].qty, notes: notes } }, function (err, res) {
+        if (err || !res || !res.ok) { setSyncStatus('error', 'save failed'); alert('Could not save. Check your connection and try again.'); loadBottleInventory(); return; }
+        next(i + 1);
+      });
+    })(0);
+    return;
+  }
   var body;
   if (mv === 'depot') body = { action: 'createBottleInvEntry', entry: { stage: 'depot', date: date, size: size, qty: qty, notes: notes } };
   // A transfer, not new stock: moves bottles out of the depot pool into the
