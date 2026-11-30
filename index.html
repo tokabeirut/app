@@ -10659,11 +10659,6 @@ function bivBalances() {
     // bottles (broken, lost, elsewhere) are tracked in the ledger but
     // deliberately excluded from every headline pool.
     var stage = e.stage || 'depot';
-    // Delivered by Veloz from its warehouse: off the Veloz stock.
-    if ((stage === 'sold' || stage === 'consumed') && isVelozSoldRow(e)) {
-      velozByFlavourSize[fcat] = velozByFlavourSize[fcat] || {};
-      velozByFlavourSize[fcat][scat] = (velozByFlavourSize[fcat][scat] || 0) - Math.abs(q);
-    }
     if (stage === 'filled') {
       filledEvents[scat] = (filledEvents[scat] || 0) + q;
       filledEventsByFlavour[fcat] = (filledEventsByFlavour[fcat] || 0) + q;
@@ -10698,9 +10693,7 @@ function bivBalances() {
       checkByFlavourSize[fcat] = checkByFlavourSize[fcat] || {};
       checkByFlavourSize[fcat][scat] = (checkByFlavourSize[fcat][scat] || 0) + q;
     } else if (stage === 'veloz') {
-      // Filled bottles moved to (+) or back from (−) the Veloz warehouse.
-      velozByFlavourSize[fcat] = velozByFlavourSize[fcat] || {};
-      velozByFlavourSize[fcat][scat] = (velozByFlavourSize[fcat][scat] || 0) + q;
+      // Filled bottles moved to or back from Veloz: counted per batch below.
     } else if (stage === 'other') {
       // untracked in the headline totals
     } else {
@@ -10709,6 +10702,17 @@ function bivBalances() {
       if (q >= 0) add(depotIn, scat, q); else add(depotOut, scat, -q);
     }
   }
+  // Filled bottles at Veloz, per flavour and size, from the per-batch count.
+  try {
+    bivBottlings().forEach(function (g) {
+      var f = String(g.flavour || '(unspecified)').toLowerCase();
+      Object.keys(g.at.veloz).forEach(function (sz) {
+        if (!g.at.veloz[sz]) return;
+        velozByFlavourSize[f] = velozByFlavourSize[f] || {};
+        velozByFlavourSize[f][sz] = (velozByFlavourSize[f][sz] || 0) + g.at.veloz[sz];
+      });
+    });
+  } catch (vzErr) {}
   return { received: received, depot: depot, atelierEmpty: atelierEmpty, filledEvents: filledEvents, consumed: consumed, filledEventsByFlavour: filledEventsByFlavour, consumedByFlavour: consumedByFlavour, filledByFlavourSize: filledByFlavourSize, consumedByFlavourSize: consumedByFlavourSize, depotIn: depotIn, depotOut: depotOut, atelierIn: atelierIn, atelierOut: atelierOut, recycled: recycled, sold: sold, soldByFlavourSize: soldByFlavourSize, checkByFlavourSize: checkByFlavourSize, velozByFlavourSize: velozByFlavourSize };
 }
 function bivSizeList(b) {
@@ -10896,54 +10900,83 @@ function bivBottlings() {
   list.sort(function (a, c) { return String(a.date).localeCompare(String(c.date)); });   // oldest first for FIFO
   function flk(f) { return String(f || '(unspecified)').trim().toLowerCase(); }
   function find(key, fl) { for (var i = 0; i < list.length; i++) if (list[i].key === key && flk(list[i].flavour) === flk(fl)) return list[i]; return null; }
-  // Day by day, in date order: bottlings add bottles; a sold/consumed row
-  // that names its bottling comes off that one, the rest come off the
-  // oldest bottling of that flavour that still has bottles on that day
-  // (first in, first out). Bottles out before any were bottled wait as a
-  // "debt" and come off the next bottling. A stock check row ('check',
-  // the difference with what was counted) corrects one bottling.
+  // Day by day, in date order, per batch and per location (the atelier or
+  // the Veloz warehouse): bottlings add bottles at the atelier; "to Veloz"
+  // rows move bottles from the atelier to Veloz (the named batch, or the
+  // oldest batches at the atelier first) and "back from Veloz" the other
+  // way. A sold/consumed row comes off the location it left from (Veloz for
+  // orders Veloz delivers, see isVelozSoldRow; the atelier otherwise): off
+  // the batch it names, the rest off the oldest batch of that flavour that
+  // still has bottles there (first in, first out). Bottles out before any
+  // were bottled wait as a "debt" and come off the next bottling. A stock
+  // check row ('check', what was counted at the atelier minus what the app
+  // had) corrects one bottling at the atelier.
+  list.forEach(function (g) { g.at = { atelier: {}, veloz: {} }; });
   var ev = [];
   bottleInventory.forEach(function (e, idx) {
     var st = e.stage || '';
     if (st === 'filled') ev.push({ d: e.date || '', o: 0, i: idx, e: e });
-    else if (st === 'sold' || st === 'consumed') ev.push({ d: e.date || '', o: 1, i: idx, e: e });
-    else if (st === 'check') ev.push({ d: e.date || '', o: 2, i: idx, e: e });
+    else if (st === 'veloz') ev.push({ d: e.date || '', o: 1, i: idx, e: e });
+    else if (st === 'sold' || st === 'consumed') ev.push({ d: e.date || '', o: 2, i: idx, e: e });
+    else if (st === 'check') ev.push({ d: e.date || '', o: 3, i: idx, e: e });
   });
   ev.sort(function (a, c) { return a.d < c.d ? -1 : a.d > c.d ? 1 : (a.o - c.o) || (a.i - c.i); });
   var debt = {}, alloc = {};   // alloc: row id → [[bottling key, bottles], …] for rows without a batch
   function note(id, key, n) { if (!id || !n) return; (alloc[id] = alloc[id] || []).push([key, n]); }
-  function fifo(fl, sz, q, id) {
+  function have(g, L, sz) { return Math.max(0, g.at[L][sz] || 0); }
+  function takeFrom(g, L, sz, q) { var t = Math.min(q, have(g, L, sz)); g.at[L][sz] = (g.at[L][sz] || 0) - t; return t; }
+  // Oldest first at one location; returns what could not be found there.
+  function fifoAt(fl, sz, q, id, L, moveTo) {
     for (var i = 0; i < list.length && q > 0; i++) {
       var g = list[i];
-      if (flk(g.flavour) !== flk(fl) || !(g.left[sz] > 0)) continue;
-      var t = Math.min(q, g.left[sz]); g.left[sz] -= t; q -= t; note(id, g.key, t);
+      if (flk(g.flavour) !== flk(fl) || !(have(g, L, sz) > 0)) continue;
+      var t = takeFrom(g, L, sz, q); q -= t; note(id, g.key, t);
+      if (moveTo) g.at[moveTo][sz] = (g.at[moveTo][sz] || 0) + t;
     }
-    if (q > 0) (debt[flk(fl) + '|' + sz] = debt[flk(fl) + '|' + sz] || []).push({ id: id, q: q });
+    return q;
   }
   ev.forEach(function (x) {
-    var e = x.e, fl = e.flavour || '(unspecified)', sz = e.size || '(unspecified)', q = parseFloat(e.qty) || 0, g;
+    var e = x.e, fl = e.flavour || '(unspecified)', sz = e.size || '(unspecified)', q = parseFloat(e.qty) || 0, g, t;
     if (x.o === 0) {
       var m = /^auto: bottled (.+)$/i.exec(String(e.notes || ''));
       g = find((e.date || '') + '|' + (m ? m[1] : 'filled by hand'), fl);
       if (!g) return;
-      g.left[sz] = (g.left[sz] || 0) + q;
+      g.at.atelier[sz] = (g.at.atelier[sz] || 0) + q;
       var dk = flk(fl) + '|' + sz, owed = debt[dk] || [];
-      while (owed.length && g.left[sz] > 0) {
-        var d = owed[0], t = Math.min(d.q, g.left[sz]);
-        g.left[sz] -= t; d.q -= t; note(d.id, g.key, t);
+      while (owed.length && have(g, 'atelier', sz) > 0) {
+        var d = owed[0]; t = takeFrom(g, 'atelier', sz, d.q);
+        d.q -= t; note(d.id, g.key, t);
         if (d.q <= 0) owed.shift();
       }
     } else if (x.o === 1) {
+      // To Veloz (+) or back from Veloz (−).
+      var from = q >= 0 ? 'atelier' : 'veloz', to = q >= 0 ? 'veloz' : 'atelier';
       q = Math.abs(q);
       g = e.bottling ? find(e.bottling, fl) : null;
-      if (g) { var take = Math.min(q, Math.max(0, g.left[sz] || 0)); g.left[sz] = (g.left[sz] || 0) - take; q -= take; }
-      if (q > 0) fifo(fl, sz, q, e.id);
+      if (g) { t = takeFrom(g, from, sz, q); g.at[to][sz] = (g.at[to][sz] || 0) + t; q -= t; }
+      if (q > 0) fifoAt(fl, sz, q, e.id, from, to);
+    } else if (x.o === 2) {
+      q = Math.abs(q);
+      var L = isVelozSoldRow(e) ? 'veloz' : 'atelier', other = L === 'veloz' ? 'atelier' : 'veloz';
+      g = e.bottling ? find(e.bottling, fl) : null;
+      // The named batch at that location; if it has none left there, the
+      // oldest batches at that same location (the location count wins).
+      if (g) q -= takeFrom(g, L, sz, q);
+      if (q > 0) q = fifoAt(fl, sz, q, e.id, L);
+      // More out than that location holds: the rest off the other location, then a debt.
+      if (q > 0) q = fifoAt(fl, sz, q, e.id, other);
+      if (q > 0) (debt[flk(fl) + '|' + sz] = debt[flk(fl) + '|' + sz] || []).push({ id: e.id, q: q });
     } else {
       g = e.bottling ? find(e.bottling, fl) : null;
-      if (g) g.left[sz] = Math.max(0, (g.left[sz] || 0) + q);
+      if (g) g.at.atelier[sz] = Math.max(0, (g.at.atelier[sz] || 0) + q);
     }
   });
-  list.forEach(function (g) { Object.keys(g.made).forEach(function (sz) { if (g.left[sz] == null) g.left[sz] = 0; }); });
+  list.forEach(function (g) {
+    Object.keys(g.made).forEach(function (sz) {
+      g.at.atelier[sz] = Math.max(0, g.at.atelier[sz] || 0); g.at.veloz[sz] = Math.max(0, g.at.veloz[sz] || 0);
+      g.left[sz] = g.at.atelier[sz] + g.at.veloz[sz];
+    });
+  });
   bivFifoAlloc = alloc;
   return list.reverse();
 }
@@ -11046,7 +11079,8 @@ function bivBatchOptionsHtml(selBottling, selFlavour, selSize, sellOnly, onlySiz
    (oldest first). "oldest first (automatic)" leaves the batch empty, and
    the app takes the bottles from the oldest batch itself. */
 function bivSameFlavour(a, b) { return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase(); }
-function bivBatchPickOptions(fl, sz, cur) {
+// loc ('atelier' / 'veloz'): count only the bottles of a batch at that place.
+function bivBatchPickOptions(fl, sz, cur, loc) {
   var szL = String(sz || '').toLowerCase();
   var h = '<option value=""' + (cur ? '' : ' selected') + '>oldest first (automatic)</option>', found = !cur;
   bivBottlings().slice().sort(function (a, b) { return String(a.date || '') < String(b.date || '') ? -1 : String(a.date || '') > String(b.date || '') ? 1 : 0; })
@@ -11054,7 +11088,7 @@ function bivBatchPickOptions(fl, sz, cur) {
       if (!bivSameFlavour(g.flavour, fl)) return;
       var mk = Object.keys(g.made).filter(function (k) { return String(k).toLowerCase() === szL; })[0];
       if (!mk) return;
-      var left = g.left[mk] || 0, isCur = cur && g.key === cur;
+      var left = (loc && g.at ? g.at[loc][mk] : g.left[mk]) || 0, isCur = cur && g.key === cur;
       if (left <= 0 && !isCur) return;
       if (isCur) found = true;
       h += '<option value="' + esc(g.key) + '"' + (isCur ? ' selected' : '') + '>' + esc(bivBottlingName(g) + ' \u00b7 ' + fmtDate(g.date) + ' \u00b7 ' + (left > 0 ? fmtNum(left) + ' left' : 'none left')) + '</option>';
@@ -11078,7 +11112,12 @@ function bivFlavourBottlingsHtml(fl, sizes) {
     h += '<div class="biv-summary-grid biv-stat-btlrow' + (bo ? ' biv-btl-link' : '') + '"'
       + (bo ? ' onclick="gotoBottle(\'' + esc(bo.uid) + '\')" title="Open ' + esc(g.ids.join(', ')) + ' on the Bottling page"' : (g.ids.length > 1 ? ' title="' + esc(g.ids.join(', ')) + '"' : ''))
       + '><div class="biv-stat-btllabel">' + lab + '</div>';
-    for (var j = 0; j < sizes.length; j++) h += '<div class="biv-stat-btlval">' + ((g.left[sizes[j]] || 0) > 0 ? fmtNum(g.left[sizes[j]]) : '') + '</div>';
+    // At the atelier (this list sits under "filled bottles at atelier"); bottles
+    // of this batch at Veloz are added in grey.
+    for (var j = 0; j < sizes.length; j++) {
+      var atl = (g.at && g.at.atelier[sizes[j]]) || 0, vzl = (g.at && g.at.veloz[sizes[j]]) || 0;
+      h += '<div class="biv-stat-btlval">' + (atl > 0 ? fmtNum(atl) : (vzl > 0 ? '0' : '')) + (vzl > 0 ? ' <span class="muted" title="at the Veloz warehouse">+' + fmtNum(vzl) + ' Veloz</span>' : '') + '</div>';
+    }
     h += '</div>';
   });
   return h;
@@ -11163,19 +11202,22 @@ function bivEmptyBottleOptionsHtml() {
 // Consumed: size + flavour pick which batches the Batch boxes offer.
 function bivConsumedPickChanged() {
   var row = document.getElementById('biv-mv-batch-row');
-  var on = val('biv-move') === 'consumed' && val('biv-mv-flavour') !== BIV_EMPTY_PICK;
+  var mvv = val('biv-move');
+  var on = (mvv === 'consumed' || mvv === 'veloz-in' || mvv === 'veloz-out') && val('biv-mv-flavour') !== BIV_EMPTY_PICK;
   if (row) row.style.display = on ? '' : 'none';
   if (!on) return;
   var fl = val('biv-mv-flavour'), sz = val('biv-mv-size');
-  document.getElementById('biv-mv-batch').innerHTML = bivBatchPickOptions(fl, sz, '');
-  document.querySelectorAll('#biv-mv-splits .biv-split-batch').forEach(function (s) { s.innerHTML = bivBatchPickOptions(fl, sz, ''); });
+  var loc = mvv === 'veloz-in' ? 'atelier' : mvv === 'veloz-out' ? 'veloz' : '';   // where the bottles come from
+  document.getElementById('biv-mv-batch').innerHTML = bivBatchPickOptions(fl, sz, '', loc);
+  document.querySelectorAll('#biv-mv-splits .biv-split-batch').forEach(function (s) { s.innerHTML = bivBatchPickOptions(fl, sz, '', loc); });
 }
 // Split one consumption over several batches: each extra batch gets its own
 // quantity and becomes its own line in the log.
 function bivAddSplit() {
   var box = document.getElementById('biv-mv-splits');
   var d = document.createElement('div'); d.className = 'biv-split';
-  d.innerHTML = '<select class="biv-split-batch">' + bivBatchPickOptions(val('biv-mv-flavour'), val('biv-mv-size'), '') + '</select>'
+  var mvv = val('biv-move'), loc = mvv === 'veloz-in' ? 'atelier' : mvv === 'veloz-out' ? 'veloz' : '';
+  d.innerHTML = '<select class="biv-split-batch">' + bivBatchPickOptions(val('biv-mv-flavour'), val('biv-mv-size'), '', loc) + '</select>'
     + '<input type="number" min="1" step="1" class="biv-split-qty" placeholder="qty" />'
     + '<button type="button" class="del-btn" title="Remove" onclick="this.parentNode.remove()">&times;</button>';
   box.appendChild(d);
@@ -11239,7 +11281,9 @@ function bivAddMovement() {
   var notes = val('biv-mv-notes').trim();
   if (isNaN(qty) || qty <= 0) { alert('Enter a quantity greater than 0.'); return; }
   if (mv === 'consumed' && !flavour) { alert('Pick the flavour.'); return; }
-  if (mv === 'consumed') {
+  if (mv === 'veloz-in' || mv === 'veloz-out') { flavour = flavour.toLowerCase(); bottling = val('biv-mv-batch'); }
+  if (mv === 'consumed' || mv === 'veloz-in' || mv === 'veloz-out') {
+    var rowStage = mv === 'consumed' ? 'consumed' : 'veloz', sign = mv === 'veloz-in' ? 1 : -1;
     // One line per batch: the main batch, then any split-off ones.
     var parts = [{ bottling: bottling, qty: qty }], bad = false;
     document.querySelectorAll('#biv-mv-splits .biv-split').forEach(function (d) {
@@ -11254,7 +11298,7 @@ function bivAddMovement() {
         document.getElementById('biv-mv-qty').value = ''; document.getElementById('biv-mv-notes').value = ''; document.getElementById('biv-mv-splits').innerHTML = '';
         setSyncStatus('live', 'connected \u00b7 google sheets'); loadBottleInventory(); return;
       }
-      apiPost({ action: 'createBottleInvEntry', entry: { stage: 'consumed', size: size, date: date, flavour: flavour, bottling: parts[i].bottling, qty: -parts[i].qty, notes: notes } }, function (err, res) {
+      apiPost({ action: 'createBottleInvEntry', entry: { stage: rowStage, size: size, date: date, flavour: flavour, bottling: parts[i].bottling, qty: sign * parts[i].qty, notes: notes } }, function (err, res) {
         if (err || !res || !res.ok) { setSyncStatus('error', 'save failed'); alert('Could not save. Check your connection and try again.'); loadBottleInventory(); return; }
         next(i + 1);
       });
