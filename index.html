@@ -8155,13 +8155,10 @@ function startBatchInline(td, rec) {
     el.addEventListener('change', function () { fin0(true); });
     return;
   }
-  // Batches of this row's size and flavour (bottles left), or "oldest first";
-  // the flavour itself can be changed below.
+  // Batches of this row's size and flavour (bottles left), or "oldest first".
   var rfl = String(rec.flavour || '').toLowerCase(), rsz = rec.size || '';
   var opts = bivBatchPickOptions(rfl, rsz, rec.bottling || '').replace(/value="([^"]*)"/g, function (m0, k) { return 'value="' + k + '||' + esc(rfl) + '||' + esc(rsz) + '"'; });
-  var others = bivActiveFlavours().filter(function (f) { return !bivSameFlavour(f, rfl); })
-    .map(function (f) { var fv = String(f).toLowerCase(); return '<option value="||' + esc(fv) + '||' + esc(rsz) + '">' + esc(productName(fv)) + ' \u2014 oldest first</option>'; }).join('');
-  el.innerHTML = opts + (others ? '<optgroup label="other flavour">' + others + '</optgroup>' : '');
+  el.innerHTML = opts;   // only this row's flavour + size: no other flavours
   var curV = el.value;
   mountCellEditor(td, el);
   var done = false;
