@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '73 (shopify stock follows ready to sell)';
+var VERSION = '74 (continuous brew top-ups)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -39,7 +39,10 @@ var HEADERS = [
   // many litres. Empty for normal batches.
   'parent_f1_pk', 'split_date', 'split_l',
   // The batch (usually a split-off jar) whose SCOBY started this one.
-  'starter_f1_pk'
+  'starter_f1_pk',
+  // Continuous-brew tanks (CB-…): fresh sweet tea added over time, as JSON
+  // [{date, l, teaG, sugarKg, notes}]. Empty for normal batches.
+  'topups'
 ];
 
 // Vessel display order. Used as the same-date tie-breaker.
@@ -147,6 +150,9 @@ function buildRow_(b, ncols, map) {
   set('split_date', b.splitDate || '');
   set('split_l', plain_(b.splitLitres));
   set('starter_f1_pk', b.starterUid || '');
+  // Top-ups: sent as a list; an older client that doesn't send them keeps
+  // what's in the sheet (topupsRaw, filled in by 'update').
+  set('topups', Array.isArray(b.topups) ? (b.topups.length ? JSON.stringify(b.topups) : '') : (b.topupsRaw || ''));
   return row;
 }
 
@@ -158,6 +164,11 @@ function sortBatches_(a, b) {
   var da = String(a.date || ''), db = String(b.date || '');
   if (da !== db) return (da < db) ? 1 : -1;             // newer date on top
   return vesselRank_(b.vessel) - vesselRank_(a.vessel); // later vessel on top
+}
+
+function parseTopups_(v) {
+  if (!v) return [];
+  try { var a = JSON.parse(String(v)); return Array.isArray(a) ? a : []; } catch (e) { return []; }
 }
 
 function readAll_() {
@@ -190,7 +201,8 @@ function readAll_() {
       parentUid: String(g(r, 'parent_f1_pk') || ''),
       splitDate: ymd_(g(r, 'split_date')),
       splitLitres: g(r, 'split_l'),
-      starterUid: String(g(r, 'starter_f1_pk') || '')
+      starterUid: String(g(r, 'starter_f1_pk') || ''),
+      topups: parseTopups_(g(r, 'topups'))
     });
   }
   out.sort(sortBatches_);
@@ -2198,6 +2210,7 @@ function handleAction_(body) {
     var ub = body.batch || {};
     var ur = findRowByKey_(sh, map, 'batch_pk', ub.uid);
     if (ur === -1) return json_({ ok: false, error: 'not found' });
+    if (!Array.isArray(ub.topups) && map.topups != null) ub.topupsRaw = sh.getRange(ur, map.topups + 1).getValue();
     sh.getRange(ur, 1, 1, ncols).setValues([buildRow_(ub, ncols, map)]);
     return json_({ ok: true });
   }
