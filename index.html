@@ -6135,6 +6135,9 @@ function parentOptionsHtml(sel, selfUid) {
     return '<option value="' + esc(x.uid) + '"' + (String(x.uid) === String(sel) ? ' selected' : '') + '>' + esc(x.id || x.vessel) + '</option>';
   }).join('');
 }
+// A continuous-brew starter: a batch named CB-… (e.g. CB-20261201-TANK2),
+// kept going by topping it up instead of being bottled.
+function isCbBatch(b) { return /^CB-/i.test(String((b && b.id) || '')); }
 function starterFromOptionsHtml(sel, selfUid) {
   var list = batches.filter(function (x) { return String(x.uid) !== String(selfUid || ''); })
     .sort(function (a, c) { return String(c.date || '').localeCompare(String(a.date || '')); });
@@ -6146,8 +6149,11 @@ function starterFromOptionsHtml(sel, selfUid) {
   // Active jars and tanks first, archived ones at the bottom (a picked
   // archived one still shows, in its own group).
   var act = list.filter(function (x) { return !x.archived; }), arc = list.filter(function (x) { return !!x.archived; });
+  // Continuous-brew starters (ID starting with CB-) always on top.
+  var cb = act.filter(isCbBatch); act = act.filter(function (x) { return !isCbBatch(x); });
   var jars = act.filter(isJar), rest = act.filter(function (x) { return !isJar(x); });
   return '<option value="">&mdash;</option>'
+    + (cb.length ? '<optgroup label="continuous brew starters">' + cb.map(opt).join('') + '</optgroup>' : '')
     + (jars.length ? '<optgroup label="jars and split-offs">' + jars.map(opt).join('') + '</optgroup>' : '')
     + (rest.length ? '<optgroup label="tanks and other batches">' + rest.map(opt).join('') + '</optgroup>' : '')
     + (arc.length ? '<optgroup label="archived">' + arc.map(opt).join('') + '</optgroup>' : '');
