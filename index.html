@@ -5869,7 +5869,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { cl
 /* ---- save / delete (Google Sheets) ---- */
 function uid() { return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7); }
 
-function saveBatch() {
+function saveBatch(onFail) {
   var date = val('f-date');
   if (!date) { alert('Please set a brewing date.'); return; }
   var isEdit = !!editingUid;
@@ -5911,6 +5911,7 @@ function saveBatch() {
     if (err || !res || !res.ok) {
       setSyncStatus('error', isEdit ? 'update failed' : 'save failed');
       alert('Could not save. Check your connection and try again.');
+      if (typeof onFail === 'function') onFail();
       return;
     }
     editingUid = null;
@@ -13272,8 +13273,15 @@ function openBatchFromPlan(p) {
   maybeAutoId();
   document.getElementById('f-starter').value = r1(c.starter);
   document.getElementById('drawer-title').textContent = 'New batch from your plan';
-  // With a vessel picked in the plan, nothing is missing: save it right away.
-  if (p.vessel) saveBatch();
+  // With a vessel picked in the plan, nothing is missing: save it right away,
+  // without showing the panel (it only opens if saving fails, to try again).
+  if (p.vessel) {
+    closeDrawer();
+    saveBatch(function () {
+      document.getElementById('add-drawer').classList.add('open');
+      document.getElementById('drawer-overlay').classList.add('open');
+    });
+  }
 }
 function rn(s) { return '<span class="prep-num">' + s + '</span>'; }
 function setPlanNote(pid, field, value) {
