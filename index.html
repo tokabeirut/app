@@ -387,6 +387,7 @@
   .biv-progress-track { height: 10px; border-radius: 20px; background: var(--surface2); overflow: hidden; }
   .biv-progress-fill { height: 100%; background: var(--terra); border-radius: 20px; }
   .biv-stat-table { margin-top: 24px; }
+  .veloz-alert { background: #fdf1ef; border: 1px solid var(--border); border-left: 3px solid var(--red); border-radius: var(--radius); padding: 10px 14px; margin: 0 0 16px; font-size: 0.85rem; color: var(--ink); }
   .biv-shop-line { margin: 10px 0 0; font-size: 0.75rem; color: var(--ink-faint); }
   .biv-stat-row { padding: 9px 0; border-bottom: 1px solid var(--border); }
   .biv-stat-row:last-child { border-bottom: none; }
@@ -5278,6 +5279,7 @@ function applyAllData(res) {
     bottleInventory = normInvRows(res.bottleInventory);
     if (Array.isArray(res.orders)) orders = res.orders;
     if (Array.isArray(res.customers)) customers = res.customers;
+    setTimeout(function () { try { refreshVelozAlert(); } catch (e) {} }, 0);
     normSales();
     if (res.invoiceSettings && typeof res.invoiceSettings === 'object') invoiceSettings = res.invoiceSettings;
     if (Array.isArray(res.ingredientPurchases)) ingredientPurchases = res.ingredientPurchases;
@@ -9338,6 +9340,7 @@ function loadSales(cb) {
     if (res.invoiceSettings) invoiceSettings = res.invoiceSettings;
     // Veloz stock depends on which orders Veloz delivered: refresh the counts.
     if (typeof renderBottleInventory === 'function' && bottleInventory && bottleInventory.length) { try { renderBottleInventory(); } catch (e) {} }
+    try { refreshVelozAlert(); } catch (e) {}
     if (cb) cb(null);
   });
 }
@@ -10632,6 +10635,7 @@ function loadBottleInventory(cb) {
     bottleInventory = normInvRows(res.bottleInventory);
     if (applyAutoArchive() && typeof renderBottles === 'function') renderBottles();
     if (typeof renderBottleInventory === 'function') renderBottleInventory();
+    try { refreshVelozAlert(); } catch (e) {}
     if (cb) cb(null);
   });
 }
@@ -11936,6 +11940,38 @@ function bivLogTableHtml() {
    (stale), the app reloads Sales and Bottle inventory and sends again.
    Add white bloom here (and in SHOPIFY_STOCK_ITEMS in the .gs) once it's on
    Shopify. */
+/* ---- Veloz running low ----
+   An alert (Daily operations + Bottle inventory) when a size of a flavour we
+   sell that has been brought to Veloz drops to VELOZ_LOW bottles or fewer:
+   time to bring them more. */
+var VELOZ_LOW = 12;
+function velozLowList() {
+  if (!bottleInventory || !bottleInventory.length || !orders || !orders.length) return [];
+  var sent = {};
+  bottleInventory.forEach(function (e) { if (e.stage === 'veloz' && (parseFloat(e.qty) || 0) > 0) sent[String(e.flavour || '').toLowerCase() + '|' + canonSize(e.size)] = 1; });
+  if (!Object.keys(sent).length) return [];
+  var vz; try { vz = bivBalances().velozByFlavourSize; } catch (e) { return []; }
+  var out = [];
+  Object.keys(sent).forEach(function (k) {
+    var fl = k.split('|')[0], sz = k.split('|')[1];
+    if (!isSellFlavour(fl)) return;
+    var n = Math.max(0, Math.round(((vz[fl] || {})[sz]) || 0));
+    if (n <= VELOZ_LOW) out.push({ flavour: fl, size: sz, n: n });
+  });
+  return out;
+}
+// Refresh the alert where it's shown, without redrawing the page around it.
+function refreshVelozAlert() {
+  var h = velozLowAlertHtml();
+  document.querySelectorAll('.veloz-alert-slot').forEach(function (el) { el.innerHTML = h; });
+}
+function velozLowAlertHtml() {
+  var l = velozLowList();
+  if (!l.length) return '';
+  return '<div class="veloz-alert">\u26a0\ufe0e Veloz is running low: ' + l.map(function (x) {
+    return esc(productName(x.flavour)) + ' ' + esc(/big/.test(x.size) ? '750 ml' : '375 ml') + ' \u2014 ' + (x.n ? 'only ' + fmtNum(x.n) + ' left' : 'none left');
+  }).join(', ') + '. Time to bring them more bottles (log it as \u201cto Veloz\u201d in Bottle inventory).</div>';
+}
 var SHOPIFY_STOCK_KEYS = ['cardamom sumac|small (375ml)', 'cardamom sumac|big (750ml)'];
 var bivReadyLast = {}, shopStockSent = null, shopStockTimer = null, shopStockStatus = '', shopStockBusy = false;
 function shopStockWanted() {
@@ -11980,7 +12016,7 @@ function renderBottleInventory() {
   var body = document.getElementById('biv-body');
   if (!body) return;
   bivBottlings();   // fills bivFifoAlloc for the "oldest first" batch under each row
-  body.innerHTML = bivKpisHtml() + shopStockLineHtml() + bivAddFormsHtml()
+  body.innerHTML = '<div class="veloz-alert-slot">' + velozLowAlertHtml() + '</div>' + bivKpisHtml() + shopStockLineHtml() + bivAddFormsHtml()
     + searchBoxHtml('biv-search', bivQuery, 'setBivQuery', 'search movements: batch, customer, invoice, notes…')
     + '<div id="biv-log">' + bivLogTableHtml() + '</div>';   // label count moved to Supply inventory
   scheduleShopStockPush();
@@ -16005,7 +16041,7 @@ function renderToday() {
   // order into: batches top-left, infusions bottom-left, strain top-right,
   // fridge bottom-right) while just stacking them on a phone-width screen —
   // see the .today-grid rules near .an-section in the stylesheet.
-  body.innerHTML = '<div class="today-grid">' + todayBrewPlan() + todayPlanInf() + todayStrainInf() + todayFridge() + '</div><div id="syrup-card" style="margin-top:20px;"></div>';
+  body.innerHTML = '<div class="veloz-alert-slot">' + velozLowAlertHtml() + '</div><div class="today-grid">' + todayBrewPlan() + todayPlanInf() + todayStrainInf() + todayFridge() + '</div><div id="syrup-card" style="margin-top:20px;"></div>';
   var sub = document.getElementById('today-sub');
   if (sub) sub.textContent = todayActiveF1().length + ' fermenting \u00b7 ' + todayActiveInf().length + ' infusing \u00b7 ' + todayActiveF2().length + ' carbonating';
   renderChecklist();
