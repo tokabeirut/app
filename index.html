@@ -6143,10 +6143,14 @@ function starterFromOptionsHtml(sel, selfUid) {
     return '<option value="' + esc(x.uid) + '"' + (String(x.uid) === String(sel) ? ' selected' : '') + '>'
       + esc(x.id || ((x.vessel || '?') + ' · ' + fmtDate(x.date))) + '</option>';
   }
-  var jars = list.filter(isJar), rest = list.filter(function (x) { return !isJar(x); });
+  // Active jars and tanks first, archived ones at the bottom (a picked
+  // archived one still shows, in its own group).
+  var act = list.filter(function (x) { return !x.archived; }), arc = list.filter(function (x) { return !!x.archived; });
+  var jars = act.filter(isJar), rest = act.filter(function (x) { return !isJar(x); });
   return '<option value="">&mdash;</option>'
-    + (jars.length ? '<optgroup label="split-offs and jars">' + jars.map(opt).join('') + '</optgroup>' : '')
-    + (rest.length ? '<optgroup label="other batches">' + rest.map(opt).join('') + '</optgroup>' : '');
+    + (jars.length ? '<optgroup label="jars and split-offs">' + jars.map(opt).join('') + '</optgroup>' : '')
+    + (rest.length ? '<optgroup label="tanks and other batches">' + rest.map(opt).join('') + '</optgroup>' : '')
+    + (arc.length ? '<optgroup label="archived">' + arc.map(opt).join('') + '</optgroup>' : '');
 }
 function batchBranches(b) { return batches.filter(function (x) { return x.parentUid && String(x.parentUid) === String(b.uid); }); }
 // Litres of this batch used as SCOBY in other batches ("SCOBY from" with litres).
@@ -13358,7 +13362,7 @@ function brewBoxHtml(p) {
   var h = '<div class="plan-card brew-box' + (open ? '' : ' collapsed') + '" id="brewbox_' + pid + '">';
   h += '<div class="brew-head" onclick="toggleBrewBox(\'' + pid + '\')">';
   h += '<label class="plan-done-inline" onclick="event.stopPropagation()" title="Mark this batch as brewed"><input type="checkbox"' + (p.done ? ' checked' : '') + ' onchange="setBrewDone(\'' + pid + '\', this.checked)" /></label>';
-  h += '<div class="plan-headline' + (due ? ' due' : '') + '">Brew a new batch <span class="plan-when">' + whenTxt + '</span></div>';
+  h += '<div class="plan-headline' + (due ? ' due' : '') + '">Brew' + (p.date ? ' of <span class="plan-when" title="' + esc(whenTxt) + '">' + esc(fmtDate(p.date)) + '</span>' : ' <span class="plan-when">' + whenTxt + '</span>') + '</div>';
   h += '<button type="button" class="brew-undo" onclick="event.stopPropagation(); removePlannedBrew(\'' + pid + '\')" title="Remove this planned brew">&times;</button>';
   h += '</div>';
 
