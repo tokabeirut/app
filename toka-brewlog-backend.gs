@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '72 (phones without spaces; white bloom)';
+var VERSION = '73 (shopify stock follows ready to sell)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -956,6 +956,92 @@ function syncShopifyEmails() {
   });
   try { syncVelozEmails_(); } catch (vzErr) { Logger.log('veloz: ' + vzErr); }
   return added;
+}
+
+/* ---------- Shopify stock (app → Shopify) ----------
+   The app's "ready to sell" count (approved bottles at the atelier + at
+   Veloz) is the truth. When Bottle inventory is drawn, the app sends those
+   numbers here and this sets Shopify's "available" stock to them, so a
+   product shows "sold out" on the site by itself when it reaches 0.
+   Shopify's bundles (six pack, four pack) follow the single bottles.
+   First the Shopify order emails are read: an order placed on Shopify but
+   not yet in Sales would otherwise be counted as still in stock. If new
+   orders came in, nothing is sent and the app reloads and sends again.
+   Login: the store's custom app "toka stock sync" (needs inventory access).
+   In Project Settings → Script properties, either SHOPIFY_ADMIN_TOKEN (the
+   app's Admin API access token, shpat_…) or SHOPIFY_CLIENT_ID +
+   SHOPIFY_CLIENT_SECRET (Dev Dashboard credentials; the 24 h access token
+   is fetched from them and kept in the script cache). */
+var SHOPIFY_SHOP = 'kx4nqv-sr.myshopify.com';
+var SHOPIFY_API_VERSION = '2026-01';
+var SHOPIFY_LOCATION = 'gid://shopify/Location/94367908069';   // "Beirut"
+var SHOPIFY_STOCK_ITEMS = {   // "<flavour>|<size>" → Shopify inventory item
+  'cardamom sumac|small (375ml)': 'gid://shopify/InventoryItem/54926462976229',   // Green amber, 375ml
+  'cardamom sumac|big (750ml)': 'gid://shopify/InventoryItem/54926463566053'      // Green amber, 750 ml
+};
+function shopifyToken_() {
+  var cache = CacheService.getScriptCache(), t = cache.get('SHOPIFY_TOKEN');
+  if (t) return t;
+  var p = PropertiesService.getScriptProperties();
+  var fixed = p.getProperty('SHOPIFY_ADMIN_TOKEN');   // an older admin-made app's token (shpat_…), if that's what we have
+  if (fixed) return fixed;
+  var id = p.getProperty('SHOPIFY_CLIENT_ID'), secret = p.getProperty('SHOPIFY_CLIENT_SECRET');
+  if (!id || !secret) throw new Error('shopify login not set up yet (script properties SHOPIFY_CLIENT_ID / SHOPIFY_CLIENT_SECRET)');
+  var r = UrlFetchApp.fetch('https://' + SHOPIFY_SHOP + '/admin/oauth/access_token', {
+    method: 'post', payload: { grant_type: 'client_credentials', client_id: id, client_secret: secret }, muteHttpExceptions: true });
+  var j = {};
+  try { j = JSON.parse(r.getContentText() || '{}'); } catch (e) {}
+  if (!j.access_token) throw new Error('shopify login failed (' + r.getResponseCode() + '): ' + String(r.getContentText()).slice(0, 200));
+  cache.put('SHOPIFY_TOKEN', j.access_token, Math.max(60, Math.min(21600, (j.expires_in || 3600) - 600)));
+  return j.access_token;
+}
+function shopifyGql_(query, variables) {
+  var r = UrlFetchApp.fetch('https://' + SHOPIFY_SHOP + '/admin/api/' + SHOPIFY_API_VERSION + '/graphql.json', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { 'X-Shopify-Access-Token': shopifyToken_() },
+    payload: JSON.stringify({ query: query, variables: variables || {} }) });
+  if (r.getResponseCode() === 401) CacheService.getScriptCache().remove('SHOPIFY_TOKEN');
+  var j = {};
+  try { j = JSON.parse(r.getContentText() || '{}'); } catch (e) {}
+  if (r.getResponseCode() !== 200 || j.errors) throw new Error('shopify (' + r.getResponseCode() + '): ' + JSON.stringify(j.errors || r.getContentText()).slice(0, 300));
+  return j.data;
+}
+function shopifyAvailable_(itemId) {
+  var d = shopifyGql_('query($id: ID!, $loc: ID!) { inventoryItem(id: $id) { inventoryLevel(locationId: $loc) { quantities(names: ["available"]) { name quantity } } } }',
+    { id: itemId, loc: SHOPIFY_LOCATION });
+  var lvl = d && d.inventoryItem && d.inventoryItem.inventoryLevel;
+  if (!lvl) throw new Error('shopify: no stock level for ' + itemId);
+  return lvl.quantities[0].quantity;
+}
+// stock: { "<flavour>|<size>": readyToSell }. Returns { stale, added } or { changed, same }.
+function pushShopifyStock_(stock) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var added = syncShopifyEmails();
+    if (added && added.length) return { stale: true, added: added };
+    var changed = [], same = [], qs = [];
+    Object.keys(SHOPIFY_STOCK_ITEMS).forEach(function (k) {
+      if (stock == null || stock[k] == null || isNaN(stock[k])) return;
+      var want = Math.max(0, Math.round(Number(stock[k])));
+      var have = shopifyAvailable_(SHOPIFY_STOCK_ITEMS[k]);
+      if (have === want) { same.push({ key: k, qty: want }); return; }
+      changed.push({ key: k, from: have, to: want });
+      qs.push({ inventoryItemId: SHOPIFY_STOCK_ITEMS[k], locationId: SHOPIFY_LOCATION, quantity: want, changeFromQuantity: have });
+    });
+    if (qs.length) {
+      var d = shopifyGql_('mutation($input: InventorySetQuantitiesInput!) { inventorySetQuantities(input: $input) { userErrors { field message } } }',
+        { input: { name: 'available', reason: 'correction', quantities: qs } });
+      var ue = d && d.inventorySetQuantities && d.inventorySetQuantities.userErrors;
+      if (ue && ue.length) throw new Error('shopify: ' + ue.map(function (u) { return u.message; }).join('; '));
+    }
+    return { changed: changed, same: same };
+  } finally { lock.releaseLock(); }
+}
+// Run once in the editor after the script properties are set: checks the
+// login and shows what Shopify has now (changes nothing).
+function testShopifyStock() {
+  Object.keys(SHOPIFY_STOCK_ITEMS).forEach(function (k) { Logger.log(k + ': ' + shopifyAvailable_(SHOPIFY_STOCK_ITEMS[k]) + ' available on Shopify'); });
 }
 
 /* ---------- Veloz (courier) emails ----------
@@ -1895,6 +1981,10 @@ function handleAction_(body) {
   if (action === 'syncShopify') {
     try { return json_({ ok: true, added: syncShopifyEmails() }); }
     catch (shErr) { return json_({ ok: false, error: String(shErr && shErr.message || shErr) }); }
+  }
+  if (action === 'pushShopifyStock') {
+    try { var pr = pushShopifyStock_(body.stock || {}); pr.ok = true; return json_(pr); }
+    catch (psErr) { return json_({ ok: false, error: String(psErr && psErr.message || psErr) }); }
   }
   if (action === 'saveCustomer') { upsertCustomer_(body.customer || {}); return json_({ ok: true }); }
   if (action === 'deleteCustomer') { deleteRowsWhere_(getCustomersSheet_(), 'customer_pk', body.id); return json_({ ok: true }); }

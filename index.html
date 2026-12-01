@@ -387,6 +387,7 @@
   .biv-progress-track { height: 10px; border-radius: 20px; background: var(--surface2); overflow: hidden; }
   .biv-progress-fill { height: 100%; background: var(--terra); border-radius: 20px; }
   .biv-stat-table { margin-top: 24px; }
+  .biv-shop-line { margin: 10px 0 0; font-size: 0.75rem; color: var(--ink-faint); }
   .biv-stat-row { padding: 9px 0; border-bottom: 1px solid var(--border); }
   .biv-stat-row:last-child { border-bottom: none; }
   .biv-stat-row.biv-stat-head { font-family: 'DM Sans', sans-serif; font-size: 0.75rem; text-transform: lowercase; letter-spacing: 0.02em; color: var(--ink-faint); }
@@ -658,6 +659,17 @@
   .plan-field-input.plan-vol-inline { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; gap: 8px; }
   .plan-field-input.plan-vol-inline input { width: 120px; }
   #today-body .plan-field-row { font-size: 10pt; }
+  /* Phones: label above its box, boxes full width, so nothing runs past the card. */
+  @media (max-width: 640px) {
+    .plan-field-row { -webkit-flex-direction: column; flex-direction: column; -webkit-align-items: stretch; align-items: stretch; gap: 4px; }
+    .plan-field-row .plan-field-label { -webkit-flex: 0 0 auto; flex: 0 0 auto; padding-top: 0; }
+    .biv-form .plan-field-label { -webkit-flex-basis: auto; flex-basis: auto; }
+    .plan-field-row .plan-field-input > input, .plan-field-row .plan-field-input > select { width: 100%; max-width: 100%; box-sizing: border-box; min-width: 0; }
+    .plan-field-input.plan-vol-inline input { width: auto; -webkit-flex: 1 1 auto; flex: 1 1 auto; min-width: 0; }
+    .recipe-grid { gap: 10px 12px; }
+    .recipe-field { min-width: 0; }
+    .recipe-inp input { min-width: 0; max-width: 100%; box-sizing: border-box; }
+  }
   .brew-check input { width: 16px; height: 16px; cursor: pointer; -webkit-flex-shrink: 0; flex-shrink: 0; }
   .brew-done { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; gap: 10px; background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); padding: 11px 15px; color: var(--ink-faint); }
   .brew-undo { background: none; border: none; color: var(--terra); cursor: pointer; text-decoration: underline; font: inherit; padding: 0; }
@@ -10830,6 +10842,14 @@ function bivKpisHtml() {
       .replace('<div class="biv-stat-sublabel">', '<div class="biv-stat-sublabel"><span class="biv-tri' + (wfOpen ? ' open' : '') + '">&#9656;</span>');
     if (wfOpen) h += bivFlavourBottlingsHtml(wf, sizes, 'waiting');
   }
+  // Remember ready-to-sell per flavour + size for the Shopify stock sync.
+  bivReadyLast = {};
+  Object.keys(b.filledEventsByFlavour).concat(Object.keys(b.velozByFlavourSize)).filter(isSellFlavour).forEach(function (fl) {
+    sizes.forEach(function (sz) {
+      bivReadyLast[fl + '|' + sz] = ((b.filledByFlavourSize[fl] || {})[sz] || 0) - ((b.consumedByFlavourSize[fl] || {})[sz] || 0) - ((b.soldByFlavourSize[fl] || {})[sz] || 0)
+        + ((b.checkByFlavourSize[fl] || {})[sz] || 0) - ((b.waitingByFlavourSize[fl] || {})[sz] || 0);   // atelier + Veloz, approved only
+    });
+  });
   // "Ready to sell": approved bottles, folding open into where they are
   // (atelier / Veloz), then per flavour, then per batch.
   var readyOpen = lsGet('toka_biv_ready_open') === '1', readyTot = {};
@@ -11909,13 +11929,61 @@ function bivLogTableHtml() {
     + '<tbody>' + rows + '</tbody>'
     + '</table></div></div>';
 }
+/* ---- Shopify stock follows "ready to sell" (backend v73: pushShopifyStock) ----
+   Approved bottles at the atelier + at Veloz, per Shopify product, are sent
+   a few seconds after Bottle inventory is drawn (when they changed). The
+   backend first reads the Shopify order emails; if new orders came in
+   (stale), the app reloads Sales and Bottle inventory and sends again.
+   Add white bloom here (and in SHOPIFY_STOCK_ITEMS in the .gs) once it's on
+   Shopify. */
+var SHOPIFY_STOCK_KEYS = ['cardamom sumac|small (375ml)', 'cardamom sumac|big (750ml)'];
+var bivReadyLast = {}, shopStockSent = null, shopStockTimer = null, shopStockStatus = '', shopStockBusy = false;
+function shopStockWanted() {
+  var o = {};
+  SHOPIFY_STOCK_KEYS.forEach(function (k) { o[k] = Math.max(0, Math.round(bivReadyLast[k] || 0)); });
+  return o;
+}
+function shopStockLineHtml() {
+  var w = shopStockWanted();
+  var nums = SHOPIFY_STOCK_KEYS.map(function (k) { return (/big/.test(k) ? '750 ml ' : '375 ml ') + fmtNum(w[k]); }).join(' \u00b7 ');
+  return '<div class="biv-shop-line" id="biv-shop-line">Shopify stock, green amber: ' + esc(nums) + (shopStockStatus ? ' \u00b7 ' + esc(shopStockStatus) : '') + '</div>';
+}
+function setShopStockStatus(t) { shopStockStatus = t; var el = document.getElementById('biv-shop-line'); if (el) el.outerHTML = shopStockLineHtml(); }
+function scheduleShopStockPush() {
+  // Needs both Bottle inventory and Sales (Veloz deliveries) loaded.
+  if (!bottleInventory || !bottleInventory.length || !orders || !orders.length) return;
+  var w = JSON.stringify(shopStockWanted());
+  if (w === shopStockSent) return;
+  clearTimeout(shopStockTimer);
+  shopStockTimer = setTimeout(function () { pushShopStock(0); }, 3000);
+}
+function pushShopStock(tries) {
+  if (shopStockBusy) { scheduleShopStockPush(); return; }
+  var want = shopStockWanted(), w = JSON.stringify(want);
+  if (w === shopStockSent) return;
+  shopStockBusy = true; setShopStockStatus('sending\u2026');
+  apiPost({ action: 'pushShopifyStock', stock: want }, function (err, res) {
+    shopStockBusy = false;
+    if (err || !res || !res.ok) { setShopStockStatus('not sent: ' + ((res && res.error) || (err && err.message) || 'no answer')); return; }
+    if (res.stale) {
+      // New Shopify orders were just added to Sales: reload, then send again.
+      if (tries >= 2) { setShopStockStatus('not sent: new orders keep coming in, try again'); return; }
+      setShopStockStatus('new Shopify orders, updating\u2026');
+      loadSales(function () { loadBottleInventory(function () { pushShopStock(tries + 1); }); });
+      return;
+    }
+    shopStockSent = w;
+    setShopStockStatus('up to date');
+  });
+}
 function renderBottleInventory() {
   var body = document.getElementById('biv-body');
   if (!body) return;
   bivBottlings();   // fills bivFifoAlloc for the "oldest first" batch under each row
-  body.innerHTML = bivKpisHtml() + bivAddFormsHtml()
+  body.innerHTML = bivKpisHtml() + shopStockLineHtml() + bivAddFormsHtml()
     + searchBoxHtml('biv-search', bivQuery, 'setBivQuery', 'search movements: batch, customer, invoice, notes…')
     + '<div id="biv-log">' + bivLogTableHtml() + '</div>';   // label count moved to Supply inventory
+  scheduleShopStockPush();
 }
 // Label count (front + back pairs). Every bottle filled from the start date
 // on used one pair of its size (1 small bottle = 1 small pair, 1 big = 1 big
