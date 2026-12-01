@@ -388,7 +388,13 @@
   .biv-progress-fill { height: 100%; background: var(--terra); border-radius: 20px; }
   .biv-stat-table { margin-top: 24px; }
   .veloz-alert { background: #fdf1ef; border: 1px solid var(--border); border-left: 3px solid var(--red); border-radius: var(--radius); padding: 10px 14px; margin: 0 0 16px; font-size: 0.85rem; color: var(--ink); }
-  .topup-btn { border: 1px solid var(--border); background: none; border-radius: 4px; cursor: pointer; font-size: 0.72rem; padding: 2px 7px; color: var(--terra); white-space: nowrap; }
+  /* Top-up window: room between the lines. */
+  #topup-body .trace-sub { margin-bottom: 20px; line-height: 1.45; }
+  #topup-body .plan-field-row { margin-bottom: 14px; }
+  #topup-body .sec-note { margin: -6px 0 14px; }
+  #topup-body .plan-src { margin: 4px 0 16px; line-height: 1.5; }
+  #topup-body .modal-confirm-actions { margin-top: 22px; }
+  #topup-body .tu-list { margin-top: 8px; }
   .tu-list { display: grid; gap: 4px; font-size: 0.85rem; }
   .tu-row { display: grid; grid-template-columns: 110px 60px 1fr 24px; gap: 8px; -webkit-align-items: center; align-items: center; }
   .biv-shop-line { margin: 10px 0 0; font-size: 0.75rem; color: var(--ink-faint); }
@@ -6046,7 +6052,7 @@ function rowHtml(b) {
       + '<button class="del-btn" title="Delete" onclick="deleteBatch(\'' + u + '\')">&times;</button>'
     : lineageBtn + '<button class="edit-btn" title="Edit" onclick="openEdit(\'' + u + '\')">\u270E</button>'
       + '<button class="icon-btn" title="Split off into a new vessel" onclick="openSplitDrawer(\'' + u + '\')">' + splitIconSvg() + '</button>'
-      + (isCbBatch(b) ? '<button class="topup-btn" title="Top up with fresh sweet tea" onclick="openTopup(\'' + u + '\')">+ top up</button>' : '')
+      + (isCbBatch(b) ? '<button class="icon-btn" title="Top up with fresh sweet tea" onclick="openTopup(\'' + u + '\')">' + topupIconSvg() + '</button>' : '')
       + '<button class="icon-btn" title="Archive" onclick="setArchived(\'' + u + '\', true)">' + archiveIconSvg(false) + '</button>'
       + '<button class="del-btn" title="Delete" onclick="deleteBatch(\'' + u + '\')">&times;</button>';
   return '<tr data-uid="' + esc(b.uid) + '">'
@@ -6240,6 +6246,10 @@ function batchBranchNoteHtml(b) {
   var left = Math.round(batchRemainingL(b) * 100) / 100;
   if (left === 0) return '';   // nothing left: no line (the batch gets archived); below 0 shows e.g. "→ -2 L"
   return '<div class="f1-branch-note f1-left">' + esc('\u2192 ' + (left < 0 ? '-' + fmtNum(-left) : fmtNum(left)) + ' L') + '</div>';
+}
+// Top up (continuous brew): a drop with a plus, same style as the other row icons.
+function topupIconSvg() {
+  return '<svg class="arch-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c-3.5 4.2-6 7.4-6 10.4A6 6 0 0 0 18 13.4C18 10.4 15.5 7.2 12 3z"></path><path d="M12 11v6"></path><path d="M9 14h6"></path></svg>';
 }
 function splitIconSvg() {
   return '<svg class="arch-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2"></circle><circle cx="6" cy="19" r="2"></circle><circle cx="18" cy="12" r="2"></circle><path d="M6 7v10"></path><path d="M6 9c0 3 4 3 10 3"></path></svg>';
