@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '76 (Balance page: saving counts fixed)';
+var VERSION = '77 (Balance page: sheet tab Balance, saving fixed)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -729,9 +729,14 @@ function getOrdersSheet_() { return ensureSheet_(SALES_SHEET, ORDER_HEADERS); }
 
 // Money page: one row each time a balance is counted (place = rev_eur,
 // rev_usd, whish, cash, sales_cash, or eur_rate for the euro rate).
-var MONEY_SHEET = 'Money';
+var MONEY_SHEET = 'Balance';
 var MONEY_HEADERS = ['count_pk', 'count_date', 'place', 'amount', 'note'];
-function getMoneySheet_() { return ensureSheet_(MONEY_SHEET, MONEY_HEADERS); }
+function getMoneySheet_() {
+  // The tab was first called 'Money': rename it once.
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss.getSheetByName(MONEY_SHEET) && ss.getSheetByName('Money')) ss.getSheetByName('Money').setName(MONEY_SHEET);
+  return ensureSheet_(MONEY_SHEET, MONEY_HEADERS);
+}
 function readMoneyCounts_() {
   return readSheetObjects_(getMoneySheet_(), 'count_pk').map(function (r) {
     return { id: String(r.count_pk), date: ymd_(r.count_date), place: String(r.place || ''), amount: r.amount === '' ? '' : Number(r.amount), note: String(r.note || '') };
