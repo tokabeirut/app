@@ -315,4 +315,4 @@ subtotal={{ subtotal_price }}<br>
 - v256: Money page renamed **Balance** (tab, home card, title, order-drawer hint); view id stays 'money', sheet stays 'Money'.
 - v257 + backend v76: Balance counts didn't save — saveMoneyCount/deleteMoneyCount had landed in doGet's read section (no `body` there) instead of handleAction_; moved. renderMoney keeps the value and focus of an amount field that's being typed in when the page redraws.
 - backend v77: the counts tab is now called **Balance** (MONEY_SHEET); an existing 'Money' tab is renamed once by getMoneySheet_.
-- v258: Balance cash split in two places: 'cash' = home (safe & wallet) and 'cash_atelier' = atelier.
+- v258: Balance cash split in two places: 'cash' = Home wallet and 'cash_atelier' = atelier.
