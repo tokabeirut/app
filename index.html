@@ -916,6 +916,9 @@
   .mn-actions .btn-primary[disabled] { opacity: 0.45; cursor: default; }
   .mn-note { font-size: 0.78rem; color: var(--warm-grey); padding: 8px 8px 2px; line-height: 1.5; }
   .mn-check { max-width: 460px; }
+  .mn-input.mn-date { width: 140px; padding: 4px 6px; font-size: 0.8rem; }
+  .mn-indent td:first-child { padding-left: 22px; color: var(--warm-grey); }
+  .mn-indent td { font-size: 0.84rem; padding-top: 5px; padding-bottom: 5px; }
   .mn-months { min-width: 520px; }
   @media (max-width: 700px) {
     #money-body { padding: 0 14px 36px; }
@@ -2157,14 +2160,15 @@
     </div>
     <div class="form-group" id="o-pay-group">
       <label for="o-payment">How they pay</label>
-      <select id="o-payment">
+      <select id="o-payment" onchange="onOrderPaymentChange()">
         <option value="">&mdash;</option>
         <option value="whish">Whish</option>
         <option value="cash">cash</option>
         <option value="veloz">cash on delivery (Veloz)</option>
         <option value="transfer">bank transfer</option>
       </select>
-      <div class="hint">Cash on delivery stays &ldquo;unpaid&rdquo; until Veloz pays it out (see Balance).</div>
+      <div class="o-paid-date" id="o-payout-wrap" style="display:none"><label for="o-payout">Paid out by Veloz on</label><input type="date" id="o-payout" /></div>
+      <div class="hint" id="o-payout-hint" style="display:none">Cash on delivery: &ldquo;paid&rdquo; means the customer paid Veloz; the money counts as in once Veloz pays it out (see Balance).</div>
     </div>
     <div class="form-group" id="o-paid-group">
       <label class="sale-paid-label"><input type="checkbox" id="o-paid" class="task-check" onchange="onOrderPaidChange()" /> <span>Paid</span></label>
@@ -5457,10 +5461,14 @@ function moneyMonthLabel(ym) {
 function moneyOrders() {
   return (orders || []).filter(function (o) { return !o.complimentary && orderTotal(o) > 0; });
 }
+// Money actually in toka's hands from an order. Cash on delivery: the
+// customer pays Veloz ("paid"), toka gets it when Veloz pays out (payoutDate).
+function orderReceived(o) { return !!o.paid && (orderPayment(o) !== 'veloz' || !!o.payoutDate); }
+function orderReceivedDate(o) { return orderPayment(o) === 'veloz' ? (o.payoutDate || '') : (o.paidDate || o.date || ''); }
 function moneyNumbers() {
   var putIn = (deposits || []).reduce(function (a, d) { return a + (parseFloat(d.amountUSD) || 0); }, 0);
   var spent = (expenses || []).reduce(function (a, e) { return a + getUSD(e); }, 0);
-  var sales = moneyOrders().filter(function (o) { return o.paid; }).reduce(function (a, o) { return a + orderTotal(o); }, 0);
+  var sales = moneyOrders().filter(orderReceived).reduce(function (a, o) { return a + orderTotal(o); }, 0);
   var have = 0, counted = 0;
   MONEY_PLACES.forEach(function (p) { var l = moneyLatest(p.key); if (l) { have += moneyUSD(p, l.amount); counted++; } });
   return { putIn: putIn, spent: spent, sales: sales, expected: putIn + sales - spent, have: have, counted: counted };
@@ -5468,9 +5476,8 @@ function moneyNumbers() {
 function moneyToCome() {
   var today = todayISO(), veloz = [], cust = [];
   moneyOrders().forEach(function (o) {
-    if (o.paid) return;
-    if (orderPayment(o) === 'veloz') veloz.push(o);
-    else if (!o.date || o.date <= today) cust.push(o);
+    if (orderPayment(o) === 'veloz') { if (!o.payoutDate) veloz.push(o); return; }
+    if (!o.paid && (!o.date || o.date <= today)) cust.push(o);
   });
   var byDate = function (a, b) { return (a.date || '').localeCompare(b.date || ''); };
   return { veloz: veloz.sort(byDate), cust: cust.sort(byDate) };
@@ -5500,10 +5507,39 @@ function renderMoney() {
     + '<td class="mn-when muted">1 € = $ <input type="number" step="0.0001" inputmode="decimal" class="mn-input mn-rate" id="mn-in-eur_rate" value="' + rate + '" onchange="saveMoneyCount(\'eur_rate\')" onkeydown="if(event.key===\'Enter\')saveMoneyCount(\'eur_rate\')" /></td></tr>';
   h += '</tbody></table></div></div>';
 
-  // 2. still to come in
+  // 2. sales: everything sold, what came in (split by how they paid) and
+  // what's still to come in (the lists below).
   var tc = moneyToCome();
   var vSum = tc.veloz.reduce(function (a, o) { return a + orderTotal(o); }, 0);
   var cSum = tc.cust.reduce(function (a, o) { return a + orderTotal(o); }, 0);
+  var recv = { whish: 0, cash: 0, veloz: 0, transfer: 0, '': 0 }, sold = 0, nNotSet = 0;
+  moneyOrders().forEach(function (o) {
+    var t = orderTotal(o);
+    sold += t;
+    if (!orderReceived(o)) return;
+    var p = orderPayment(o);
+    if (recv[p] == null) p = '';
+    recv[p] += t;
+    if (!p) nNotSet++;
+  });
+  var recvSum = recv.whish + recv.cash + recv.veloz + recv.transfer + recv[''];
+  var recvRow = function (label, v, cls) { return v ? '<tr class="mn-indent' + (cls ? ' ' + cls : '') + '"><td>' + label + '</td><td class="mono mn-r">' + fmtMoney(v) + '</td></tr>' : ''; };
+  h += '<div class="mn-section"><div class="mn-title">Sales</div>'
+    + '<div class="mn-sub">Everything sold (no samples or gifts), what has come in and how, and what’s still to come in.</div><div class="mn-card">'
+    + '<table class="mn-table mn-check"><tbody>'
+    + '<tr class="mn-total"><td>Sold</td><td class="mono mn-r">' + fmtMoney(sold) + '</td></tr>'
+    + '<tr><td><b>Received</b></td><td class="mono mn-r"><b>' + fmtMoney(recvSum) + '</b></td></tr>'
+    + recvRow('on Whish', recv.whish)
+    + recvRow('in cash', recv.cash)
+    + recvRow('cash on delivery, paid out by Veloz', recv.veloz)
+    + recvRow('bank transfer', recv.transfer)
+    + recvRow('“how they pay” not filled in (' + nNotSet + ' order' + (nNotSet === 1 ? '' : 's') + ')', recv[''], 'muted')
+    + '<tr><td><b>Still to come in</b></td><td class="mono mn-r"><b>' + fmtMoney(vSum + cSum) + '</b></td></tr>'
+    + recvRow('Veloz owes', vSum)
+    + recvRow('customers who haven’t paid', cSum)
+    + '</tbody></table></div></div>';
+
+  // 3. still to come in (the orders)
   h += '<div class="mn-section"><div class="mn-title">Still to come in</div>'
     + '<div class="mn-sub">Orders that aren’t paid yet. Cash on delivery stays here until Veloz pays it out.</div><div class="mn-card">';
   h += '<div class="mn-group-head"><span>Veloz owes</span><span class="mono">' + fmtMoney(vSum) + '</span></div>';
@@ -5511,7 +5547,7 @@ function renderMoney() {
   else {
     h += '<table class="mn-table mn-list"><tbody>';
     tc.veloz.forEach(function (o) {
-      var st = String(o.courierStatus || '');
+      var st = o.paid ? 'paid to Veloz' : String(o.courierStatus || 'not delivered yet');
       h += '<tr><td class="mn-pick"><input type="checkbox" class="task-check"' + (moneyVelozPick[o.id] ? ' checked' : '') + ' onchange="moneyVelozPick[\'' + esc(o.id) + '\']=this.checked;renderMoney()" /></td>'
         + '<td>' + esc(orderCustomerName(o)) + '</td><td class="muted">' + esc(fmtDate(o.date)) + (st ? ' · ' + esc(st) : '') + '</td>'
         + '<td class="mono mn-r">' + fmtMoney(orderTotal(o)) + '</td></tr>';
@@ -5520,6 +5556,7 @@ function renderMoney() {
     var picked = tc.veloz.filter(function (o) { return moneyVelozPick[o.id]; });
     var pSum = picked.reduce(function (a, o) { return a + orderTotal(o); }, 0);
     h += '<div class="mn-actions"><button type="button" class="btn-primary"' + (picked.length ? '' : ' disabled') + ' onclick="moneyVelozPaidOut()">Veloz paid out' + (picked.length ? ' ' + fmtMoney(pSum) : '') + '</button>'
+      + '<label class="muted">on <input type="date" class="mn-input mn-date" id="mn-payout-date" value="' + (moneyPayoutDate || todayISO()) + '" onchange="moneyPayoutDate=this.value" /></label>'
       + '<span class="muted">tick the orders in the payout</span></div>';
   }
   h += '<div class="mn-group-head"><span>Customers who haven’t paid</span><span class="mono">' + fmtMoney(cSum) + '</span></div>';
@@ -5559,7 +5596,7 @@ function renderMoney() {
     var m = {};
     var add = function (ym, k, v) { if (!ym) return; (m[ym] = m[ym] || { putIn: 0, sales: 0, spent: 0 })[k] += v; };
     (deposits || []).forEach(function (d) { add(String(d.date || '').slice(0, 7), 'putIn', parseFloat(d.amountUSD) || 0); });
-    moneyOrders().forEach(function (o) { if (o.paid) add(String(o.paidDate || o.date || '').slice(0, 7), 'sales', orderTotal(o)); });
+    moneyOrders().forEach(function (o) { if (orderReceived(o)) add(String(orderReceivedDate(o)).slice(0, 7), 'sales', orderTotal(o)); });
     (expenses || []).forEach(function (e) { add(String(expFmtDate(e.date) || '').slice(0, 7), 'spent', getUSD(e)); });
     var months = Object.keys(m).filter(function (k) { return /^\d{4}-\d{2}$/.test(k); }).sort().reverse();
     var tot = { putIn: 0, sales: 0, spent: 0 };
@@ -5608,19 +5645,23 @@ function saveMoneyCount(place) {
     setSyncStatus('live', 'connected · google sheets');
   });
 }
-// Veloz paid out: the ticked orders become paid today (one save per order).
+// Veloz paid out: the ticked orders get that payout date (and count as paid
+// if they weren't yet). One save per order.
+var moneyPayoutDate = '';
 function moneyVelozPaidOut() {
   var list = moneyToCome().veloz.filter(function (o) { return moneyVelozPick[o.id]; });
   if (!list.length) return;
+  var d = moneyPayoutDate || todayISO();
   var sum = list.reduce(function (a, o) { return a + orderTotal(o); }, 0);
-  if (!confirm('Mark ' + list.length + ' order' + (list.length === 1 ? '' : 's') + ' (' + fmtMoney(sum) + ') as paid out by Veloz today?\n\nThen add the cash to “cash from sales”.')) return;
+  if (!confirm('Veloz paid out ' + list.length + ' order' + (list.length === 1 ? '' : 's') + ' (' + fmtMoney(sum) + ') on ' + fmtDate(d) + '?\n\nThen add the cash to “cash from sales”.')) return;
   var i = 0;
   (function next() {
-    if (i >= list.length) { moneyVelozPick = {}; renderMoney(); toast('marked as paid ✓'); return; }
-    var o = list[i++], was = o.paid, wasDate = o.paidDate;
-    o.paid = true; o.paidDate = todayISO();
+    if (i >= list.length) { moneyVelozPick = {}; renderMoney(); toast('paid out by Veloz ✓'); return; }
+    var o = list[i++], was = { paid: o.paid, paidDate: o.paidDate, payoutDate: o.payoutDate, payment: o.payment };
+    if (!o.paid) { o.paid = true; o.paidDate = d; }
+    o.payoutDate = d;
     if (!o.payment) o.payment = 'veloz';
-    postOrder(o, null, function () { o.paid = was; o.paidDate = wasDate; renderMoney(); }, next);
+    postOrder(o, null, function () { for (var k in was) o[k] = was[k]; renderMoney(); }, next);
   })();
 }
 function openMoney() {
@@ -10511,6 +10552,8 @@ function openOrderDrawer(id) {
   document.getElementById('o-comp').checked = !!(o && o.complimentary);
   document.getElementById('o-paid-group').style.display = (o && o.complimentary) ? 'none' : '';
   document.getElementById('o-payment').value = o ? orderPayment(o) : '';
+  document.getElementById('o-payout').value = o ? (o.payoutDate || '') : '';
+  onOrderPaymentChange();
   document.getElementById('o-pay-group').style.display = (o && o.complimentary) ? 'none' : '';
   onOrderKindChange();
   document.getElementById('o-notes').value = o ? (o.notes || '') : '';
@@ -10663,6 +10706,7 @@ function saveOrder() {
     courierRef: val('o-courier').trim(),
     courierStatus: prev ? (prev.courierStatus || '') : '',
     payment: isOrderComp() ? '' : val('o-payment'),
+    payoutDate: (!isOrderComp() && val('o-payment') === 'veloz') ? val('o-payout') : '',
     lines: isOrderComp() ? lines.map(function (l) { l.unitPrice = 0; return l; }) : lines.concat(orderRebateLines()),
     _hadStock: prev ? !!prev.deductStock : false
   };
@@ -10684,6 +10728,11 @@ function saveOrder() {
 }
 // Paid date: filled in with today when an order is ticked paid, and can be
 // changed by hand (the date the money actually came in).
+function onOrderPaymentChange() {
+  var v = document.getElementById('o-payment').value === 'veloz';
+  document.getElementById('o-payout-wrap').style.display = v ? '' : 'none';
+  document.getElementById('o-payout-hint').style.display = v ? '' : 'none';
+}
 function onOrderPaidChange() {
   var on = document.getElementById('o-paid').checked, d = document.getElementById('o-paid-date');
   if (on && !d.value) d.value = todayISO();

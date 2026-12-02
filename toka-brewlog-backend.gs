@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '77 (Balance page: sheet tab Balance, saving fixed)';
+var VERSION = '78 (Veloz payout date on orders)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -689,7 +689,7 @@ function readAllIngredientPurchases_() {
 var SALES_SHEET = 'Sales';
 var SALES_LINES_SHEET = 'Sales lines';
 var CUSTOMERS_SHEET = 'Customers';
-var ORDER_HEADERS = ['order_pk', 'invoice_no', 'order_date', 'customer_fk', 'customer_name', 'channel', 'paid', 'paid_date', 'deduct_stock', 'notes', 'complimentary', 'delivery', 'delivery_fee', 'shopify_order', 'courier_ref', 'courier_status', 'free_kind', 'payment'];   // payment: how the customer pays — whish, cash, veloz (cash on delivery, Veloz pays out later), transfer   // free_kind (complimentary orders): 'complimentary' (a client) or 'sample' (a prospect)   // delivery_fee: paid to the courier, not toka revenue
+var ORDER_HEADERS = ['order_pk', 'invoice_no', 'order_date', 'customer_fk', 'customer_name', 'channel', 'paid', 'paid_date', 'deduct_stock', 'notes', 'complimentary', 'delivery', 'delivery_fee', 'shopify_order', 'courier_ref', 'courier_status', 'free_kind', 'payment', 'payout_date'];   // payout_date: cash on delivery — the day Veloz paid it out to toka   // payment: how the customer pays — whish, cash, veloz (cash on delivery, Veloz pays out later), transfer   // free_kind (complimentary orders): 'complimentary' (a client) or 'sample' (a prospect)   // delivery_fee: paid to the courier, not toka revenue
 var LINE_HEADERS = ['line_pk', 'order_fk', 'size', 'flavour', 'qty', 'unit_price', 'bottling', 'manual_price'];   // bottling: the batch sold (Bottle inventory key "<date>|<bottle IDs>"), empty = any
 var CUSTOMER_HEADERS = ['customer_pk', 'name', 'alias', 'type', 'contact_person', 'phone', 'email', 'address', 'area', 'reorder_days', 'notes', 'created_date', 'reached_out'];   // reached_out: date we last reached out about a reorder
 
@@ -794,7 +794,7 @@ function readAllOrders_() {
       channel: String(o.channel || 'b2c').toLowerCase(), paid: truthy_(o.paid), paidDate: ymd_(o.paid_date),
       deductStock: truthy_(o.deduct_stock), notes: String(o.notes || ''), complimentary: truthy_(o.complimentary), freeKind: truthy_(o.complimentary) ? (String(o.free_kind || '').toLowerCase() === 'sample' ? 'sample' : 'complimentary') : '',
       delivery: String(o.delivery || ''), deliveryFee: o.delivery_fee === '' || o.delivery_fee == null ? '' : o.delivery_fee, shopifyOrder: String(o.shopify_order || ''),
-      courierRef: String(o.courier_ref || ''), courierStatus: String(o.courier_status || ''), payment: String(o.payment || '').toLowerCase(),
+      courierRef: String(o.courier_ref || ''), courierStatus: String(o.courier_status || ''), payment: String(o.payment || '').toLowerCase(), payoutDate: ymd_(o.payout_date),
       lines: lines[String(o.order_pk)] || []
     };
   });
@@ -834,7 +834,7 @@ function saveOrder_(o, customer) {
     var orow = rowFrom_({ order_pk: o.id, invoice_no: o.invoiceNo, order_date: o.date || '', customer_fk: o.customerId || '',
       customer_name: o.customerName || '', channel: String(o.channel || 'b2c').toLowerCase(), paid: o.paid ? 'yes' : '', paid_date: o.paidDate || '',
       deduct_stock: o.deductStock ? 'yes' : '', notes: o.notes || '', complimentary: o.complimentary ? 'yes' : '', free_kind: o.complimentary ? (o.freeKind === 'sample' ? 'sample' : 'complimentary') : '',
-      delivery: String(o.delivery || '').toLowerCase(), delivery_fee: (o.deliveryFee == null ? '' : o.deliveryFee), shopify_order: o.shopifyOrder || '', courier_ref: o.courierRef || '', courier_status: String(o.courierStatus || '').toLowerCase(), payment: String(o.payment || '').toLowerCase() }, on, omap);
+      delivery: String(o.delivery || '').toLowerCase(), delivery_fee: (o.deliveryFee == null ? '' : o.deliveryFee), shopify_order: o.shopifyOrder || '', courier_ref: o.courierRef || '', courier_status: String(o.courierStatus || '').toLowerCase(), payment: String(o.payment || '').toLowerCase(), payout_date: o.payoutDate || '' }, on, omap);
     var r = findRowByKey_(osh, omap, 'order_pk', o.id);
     if (r === -1) osh.appendRow(orow); else osh.getRange(r, 1, 1, on).setValues([orow]);
 
