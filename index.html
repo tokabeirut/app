@@ -11663,7 +11663,10 @@ function bivConsumedPickChanged() {
   if (!on) return;
   var fl = val('biv-mv-flavour'), sz = val('biv-mv-size');
   var loc = mvv === 'veloz-in' ? 'atelier' : mvv === 'veloz-out' ? 'veloz' : '';   // where the bottles come from
-  document.getElementById('biv-mv-batch').innerHTML = bivBatchPickOptions(fl, sz, '', loc);
+  var bsel = document.getElementById('biv-mv-batch');
+  bsel.innerHTML = bivBatchPickOptions(fl, sz, '', loc);
+  // Pre-pick the oldest batch with bottles left (the first one after "oldest first").
+  if (bsel.options.length > 1) bsel.selectedIndex = 1;
   document.querySelectorAll('#biv-mv-splits .biv-split-batch').forEach(function (s) { s.innerHTML = bivBatchPickOptions(fl, sz, '', loc); });
 }
 // Split one consumption over several batches: each extra batch gets its own
@@ -11679,7 +11682,8 @@ function bivAddSplit() {
 }   // no "recycled" anymore: bottles aren't recycled (old recycled rows stay in the log)
 function bivAddFormsHtml() {
   var today = todayISO();
-  var moveOpts = BIV_MOVES.map(function (m) { return '<option value="' + m[0] + '">' + esc(m[1]) + '</option>'; }).join('');
+  // "consumed" is the default movement.
+  var moveOpts = BIV_MOVES.map(function (m) { return '<option value="' + m[0] + '"' + (m[0] === 'consumed' ? ' selected' : '') + '>' + esc(m[1]) + '</option>'; }).join('');
   return '<div class="an-section"><div class="sec-title">Log a bottle movement</div><div class="biv-forms">'
     + '<div class="biv-form biv-form-single">'
     + '<div class="plan-field-row"><label class="plan-field-label">Movement</label><div class="plan-field-input"><select id="biv-move" onchange="bivMoveChanged()">' + moveOpts + '</select></div></div>'
@@ -11710,6 +11714,18 @@ function bivActiveFlavours() {
   rest.sort(function (a, c) { return a.localeCompare(c); }).forEach(add);
   return out;
 }
+// Flavours with bottles left (anywhere, or at one place), green amber first.
+function bivFlavoursWithStockOptionsHtml(loc) {
+  var seen = {}, list = [];
+  bivBottlings().forEach(function (g) {
+    var f = String(g.flavour || '').trim().toLowerCase();
+    if (!f || f === '(unspecified)' || f === 'unknown' || seen[f]) return;
+    var has = Object.keys(g.made).some(function (sz) { return ((loc && g.at ? g.at[loc][sz] : g.left[sz]) || 0) > 0; });
+    if (has) { seen[f] = 1; list.push(f); }
+  });
+  list.sort(function (a, c) { return bivFlavourRank(a) - bivFlavourRank(c) || a.localeCompare(c); });
+  return list.map(function (f) { return '<option value="' + esc(f) + '">' + esc(productName(f)) + '</option>'; }).join('');
+}
 function bivMoveChanged() {
   var mv = val('biv-move');
   var needsFlavour = (mv === 'filled' || mv === 'consumed' || mv === 'veloz-in' || mv === 'veloz-out');
@@ -11717,8 +11733,12 @@ function bivMoveChanged() {
   document.getElementById('biv-mv-size-row').style.display = '';
   var fsel = document.getElementById('biv-mv-flavour');
   if (fsel && needsFlavour) {
-    fsel.innerHTML = bivFlavourOptionsHtml() + (mv === 'consumed' ? bivEmptyBottleOptionsHtml() : '');
+    // Taking bottles out: only flavours that still have bottles (at the place
+    // they come from); filling: every current flavour.
+    var loc = mv === 'veloz-in' ? 'atelier' : mv === 'veloz-out' ? 'veloz' : mv === 'consumed' ? '' : null;
+    fsel.innerHTML = (loc === null ? bivFlavourOptionsHtml() : bivFlavoursWithStockOptionsHtml(loc)) + (mv === 'consumed' ? bivEmptyBottleOptionsHtml() : '');
     fsel.value = 'cardamom sumac';
+    if (fsel.selectedIndex < 0) fsel.selectedIndex = 0;
   }
   document.getElementById('biv-mv-splits').innerHTML = '';
   bivConsumedPickChanged();
@@ -12370,6 +12390,7 @@ function renderBottleInventory() {
   body.innerHTML = '<div class="veloz-alert-slot">' + velozLowAlertHtml() + '</div>' + bivKpisHtml() + shopStockLineHtml() + bivAddFormsHtml()
     + searchBoxHtml('biv-search', bivQuery, 'setBivQuery', 'search movements: batch, customer, invoice, notes…')
     + '<div id="biv-log">' + bivLogTableHtml() + '</div>';   // label count moved to Supply inventory
+  try { bivMoveChanged(); } catch (e) {}   // show the fields of the default movement (consumed)
   scheduleShopStockPush();
 }
 // Label count (front + back pairs). Every bottle filled from the start date
@@ -14964,9 +14985,11 @@ function traceCardHtml(head, bs) {
     else addF1(batchByUid(e.uid));
   });
 
+  // Shown in the order it happened: fermentation, infusion, bottle (readings oldest first).
+  var hBottle = '', hInf = '', hF1 = '';
   // Bottle
   var f2 = head.bottlingDate ? daysBetween(head.bottlingDate, head.fridgeDate || todayISO()) : null;
-  h += '<div class="trace-sec"><div class="trace-sec-title">Bottle</div>' + traceKv([
+  hBottle += '<div class="trace-sec"><div class="trace-sec-title">Bottle</div>' + traceKv([
     ['Bottled', esc(fmtDate(head.bottlingDate))],
     ['Fridge', head.fridgeDate ? esc(fmtDate(head.fridgeDate)) + (f2 != null ? ' <span class="muted">(' + f2 + ' days at room temperature)</span>' : '') : '<span class="muted">not yet' + (f2 != null ? ' \u00b7 ' + f2 + ' days so far' : '') + '</span>'],
     ['Spices', esc((head.flavours || []).map(function (f) { return f.name + (f.g !== '' && f.g != null ? ' ' + fmtQty(f.g, 'g') : ''); }).join(', ')) + ' <span class="muted">per bottle</span>'],
@@ -14975,12 +14998,12 @@ function traceCardHtml(head, bs) {
     ['Notes', esc(head.notes || '')]
   ]);
   var own = []; bs.forEach(function (b) { own = own.concat(anOwnReadingsFor(b)); }); own.sort(anDateAsc);
-  h += traceReadingsHtml(own) + '</div>';
+  hBottle += traceReadingsHtml(own) + '</div>';
 
   // Infusion(s)
   infs.forEach(function (x) {
     var inf = x.inf, days = (inf.startDate && head.bottlingDate) ? daysBetween(inf.startDate, head.bottlingDate) : null;
-    h += '<div class="trace-sec"><div class="trace-sec-title">Infusion' + traceLink('inf', inf) + '</div>' + traceKv([
+    hInf += '<div class="trace-sec"><div class="trace-sec-title">Infusion' + traceLink('inf', inf) + '</div>' + traceKv([
       ['Started', esc(fmtDate(inf.startDate)) + (days != null ? ' <span class="muted">(' + days + ' days until bottling)</span>' : '')],
       ['Vessel', esc(inf.vessel || '')],
       ['Volume', inf.volumeL !== '' && inf.volumeL != null ? esc(fmtQty(inf.volumeL, 'L')) + (x.amount ? ' <span class="muted">(' + esc(fmtQty(x.amount, 'L')) + ' into this bottling)</span>' : '') : ''],
@@ -14989,6 +15012,9 @@ function traceCardHtml(head, bs) {
     ]) + traceReadingsHtml(anOwnReadingsFor(inf).sort(anDateAsc)) + '</div>';
   });
 
+  // SCOBY lab values (its end °Bx / pH), shown in the fermentation section.
+  var scobyLab = CMP_ROWS.filter(function (r) { return r.k === 'scobyEndBrix' || r.k === 'scobyEndPh'; })
+    .map(function (r) { return d[r.k] ? (r.k === 'scobyEndPh' ? 'pH ' : '\u00b0Bx ') + d[r.k] : ''; }).filter(Boolean).join(' \u00b7 ');
   // Fermentation(s)
   f1s.forEach(function (b) {
     var vol = batchTotalL(b) || parseFloat(b.splitLitres) || 0;
@@ -14996,7 +15022,7 @@ function traceCardHtml(head, bs) {
     var days = (b.date && until) ? daysBetween(b.date, until) : null;
     function perL(kgOrG, mult, unit) { var v = parseFloat(kgOrG); return (v > 0 && vol > 0) ? ' <span class="muted">(' + esc(fmtQty(Math.round(v * mult / vol * 10) / 10, unit)) + ')</span>' : ''; }
     var scoby = starterSources(b).map(function (x) { var sb = batchByUid(x.uid); return (sb ? traceLink('f1', sb) : esc(x.uid)) + (x.l ? ' <span class="muted">' + esc(fmtQty(x.l, 'L')) + '</span>' : ''); }).join(', ');
-    h += '<div class="trace-sec"><div class="trace-sec-title">Fermentation' + traceLink('f1', b) + '</div>' + traceKv([
+    hF1 += '<div class="trace-sec"><div class="trace-sec-title">Fermentation' + traceLink('f1', b) + '</div>' + traceKv([
       ['Brewed', esc(fmtDate(b.date)) + (days != null ? ' <span class="muted">(' + days + ' days until ' + (infs.length ? 'infusing' : 'bottling') + ')</span>' : '')],
       ['Vessel', esc(b.vessel || '')],
       ['Volume', vol ? esc(fmtQty(vol, 'L')) : ''],
@@ -15004,17 +15030,14 @@ function traceCardHtml(head, bs) {
       ['Tea', typeAmountHtml(b.teaType, b.tea !== '' && b.tea != null ? fmtQty(b.tea, 'g') : '') + perL(b.tea, 1, 'g/L')],
       ['Water', (b.hotWater !== '' || b.coldWater !== '') ? esc(fmtNum((parseFloat(b.hotWater) || 0) + (parseFloat(b.coldWater) || 0)) + ' L (' + fmtNum(parseFloat(b.hotWater) || 0) + ' hot / ' + fmtNum(parseFloat(b.coldWater) || 0) + ' cold)') : ''],
       ['SCOBY', (b.starter !== '' && b.starter != null ? esc(fmtQty(b.starter, 'L')) + (vol ? ' <span class="muted">(' + Math.round(parseFloat(b.starter) / vol * 100) + ' %)</span>' : '') : '') + (scoby ? ' from ' + scoby : '')],
+      // The SCOBY's lab values (its last reading), under the SCOBY line.
+      ['SCOBY lab', f1s[0] === b ? scobyLab : ''],
       ['Split off from', b.parentUid && batchByUid(b.parentUid) ? traceLink('f1', batchByUid(b.parentUid)) : ''],
       ['Notes', esc(b.notes || '')]
     ]) + traceReadingsHtml(cmpF1ReadingsUntil(b, until).sort(anDateAsc), 'from the original batch, before the split') + '</div>';
   });
 
-  // SCOBY lab values (the other stages' readings are in the tables above).
-  var labRows = CMP_ROWS.filter(function (r) { return r.k === 'scobyEndBrix' || r.k === 'scobyEndPh'; });
-  var lh = '';
-  labRows.forEach(function (r) { if (d[r.k]) lh += '<div class="k">' + esc(r.l) + '</div><div class="v">' + d[r.k] + '</div>'; });
-  if (lh) h += '<div class="trace-sec"><div class="trace-sec-title">SCOBY lab values</div><div class="trace-kv">' + lh + '</div></div>';
-  return h;
+  return h + hF1 + hInf + hBottle;
 }
 function cmpUnits() {
   var list = bottles.slice().sort(cmpBottles);
