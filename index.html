@@ -5473,6 +5473,9 @@ function moneyToCome() {
 function renderMoney() {
   var body = document.getElementById('money-body');
   if (!body) return;
+  // A redraw (data arriving) mustn't wipe an amount that's being typed.
+  var act = document.activeElement, keep = null;
+  if (act && act.classList && act.classList.contains('mn-input') && body.contains(act)) keep = { id: act.id, v: act.value };
   var expReady = typeof expLiveLoaded !== 'undefined' && expLiveLoaded;
   var n = moneyNumbers(), rate = moneyRate(), h = '';
 
@@ -5570,6 +5573,7 @@ function renderMoney() {
   }
   h += '</div></div>';
   body.innerHTML = h;
+  if (keep) { var ki = document.getElementById(keep.id); if (ki) { ki.value = keep.v; ki.focus(); } }
 }
 function saveMoneyCount(place) {
   var inp = document.getElementById('mn-in-' + place);

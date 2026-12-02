@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '75 (Money page: counts + order payment)';
+var VERSION = '76 (Balance page: saving counts fixed)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -1637,22 +1637,6 @@ function doGet(e) {
   // ---- Money page: counted balances per place (Revolut EUR/USD, Whish,
   // cash, sales cash) and the euro rate, one row per count ----
   if (action === 'getMoney') return json_({ ok: true, counts: readMoneyCounts_() });
-  if (action === 'saveMoneyCount') {
-    var mc = body.count || {};
-    if (!mc.place) return json_({ ok: false, error: 'no place' });
-    var msh = getMoneySheet_(), mmap = headerMap_(msh), mn = msh.getLastColumn();
-    if (!mc.id) mc.id = Utilities.getUuid();
-    var mrow = rowFrom_({ count_pk: mc.id, count_date: mc.date || ymd_(new Date()), place: String(mc.place), amount: mc.amount, note: mc.note || '' }, mn, mmap);
-    var mr = findRowByKey_(msh, mmap, 'count_pk', mc.id);
-    if (mr === -1) msh.appendRow(mrow); else msh.getRange(mr, 1, 1, mn).setValues([mrow]);
-    return json_({ ok: true, id: mc.id });
-  }
-  if (action === 'deleteMoneyCount') {
-    var dsh = getMoneySheet_();
-    deleteRowsWhere_(dsh, 'count_pk', body.id);
-    return json_({ ok: true });
-  }
-
   if (action === 'getExpenses') {
     return json_({ ok: true, expenses: readAllExpenses_() });
   }
@@ -1766,6 +1750,23 @@ function handleOnce_(body) {
 
 function handleAction_(body) {
   var action = body.action || '';
+
+  // ---- Balance page: save / delete a counted balance (see getMoney in doGet) ----
+  if (action === 'saveMoneyCount') {
+    var mc = body.count || {};
+    if (!mc.place) return json_({ ok: false, error: 'no place' });
+    var msh = getMoneySheet_(), mmap = headerMap_(msh), mn = msh.getLastColumn();
+    if (!mc.id) mc.id = Utilities.getUuid();
+    var mrow = rowFrom_({ count_pk: mc.id, count_date: mc.date || ymd_(new Date()), place: String(mc.place), amount: mc.amount, note: mc.note || '' }, mn, mmap);
+    var mr = findRowByKey_(msh, mmap, 'count_pk', mc.id);
+    if (mr === -1) msh.appendRow(mrow); else msh.getRange(mr, 1, 1, mn).setValues([mrow]);
+    return json_({ ok: true, id: mc.id });
+  }
+  if (action === 'deleteMoneyCount') {
+    var dsh = getMoneySheet_();
+    deleteRowsWhere_(dsh, 'count_pk', body.id);
+    return json_({ ok: true });
+  }
 
   // ---- expenses (see the block above readAllExpenses_ for why these keep
   // their own flat request-body shape instead of the {batch:{...}}-style
