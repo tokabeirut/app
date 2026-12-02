@@ -1852,7 +1852,7 @@
     <button type="button" class="view-tab" data-view="sales" onclick="showView('sales')">Sales</button>
     <button type="button" class="view-tab" data-view="expenses" onclick="showView('expenses')">Expenses</button>
     <button type="button" class="view-tab" data-view="bottlemath" onclick="showView('bottlemath')">Bottle<br>math</button>
-    <button type="button" class="view-tab" data-view="money" onclick="showView('money')">Money</button>
+    <button type="button" class="view-tab" data-view="money" onclick="showView('money')">Balance</button>
   </div>
   <div class="view-tab-divider"></div>
   <div class="view-tab-group" style="-webkit-flex-grow:3;flex-grow:3">
@@ -1894,7 +1894,7 @@
         <div class="desc">The real cost of a bottle &mdash; ingredients, packaging, overhead, pricing, and the break-even point behind it all.</div>
       </div>
       <div class="feature-card clickable" onclick="showView('money')">
-        <div class="card-head"><span class="name">Money</span></div>
+        <div class="card-head"><span class="name">Balance</span></div>
         <div class="desc">Where the money is &mdash; Revolut, Whish &amp; cash, what&rsquo;s still to come in, whether it adds up, and in &amp; out per month.</div>
       </div>
     </div>
@@ -2160,7 +2160,7 @@
         <option value="veloz">cash on delivery (Veloz)</option>
         <option value="transfer">bank transfer</option>
       </select>
-      <div class="hint">Cash on delivery stays &ldquo;unpaid&rdquo; until Veloz pays it out (see Money).</div>
+      <div class="hint">Cash on delivery stays &ldquo;unpaid&rdquo; until Veloz pays it out (see Balance).</div>
     </div>
     <div class="form-group" id="o-paid-group">
       <label class="sale-paid-label"><input type="checkbox" id="o-paid" class="task-check" onchange="onOrderPaidChange()" /> <span>Paid</span></label>
@@ -2311,7 +2311,7 @@
     <button class="back-link" onclick="goBack()">&larr; back</button>
   </div>
   <div class="content-head">
-    <div class="content-title">Money</div>
+    <div class="content-title">Balance</div>
     <div class="content-sub">Where toka&rsquo;s money is, what&rsquo;s still to come in, and whether it adds up.</div>
   </div>
   <div id="money-body"></div>
