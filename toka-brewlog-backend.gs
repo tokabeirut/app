@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '74 (continuous brew top-ups)';
+var VERSION = '75 (Money page: counts + order payment)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -689,7 +689,7 @@ function readAllIngredientPurchases_() {
 var SALES_SHEET = 'Sales';
 var SALES_LINES_SHEET = 'Sales lines';
 var CUSTOMERS_SHEET = 'Customers';
-var ORDER_HEADERS = ['order_pk', 'invoice_no', 'order_date', 'customer_fk', 'customer_name', 'channel', 'paid', 'paid_date', 'deduct_stock', 'notes', 'complimentary', 'delivery', 'delivery_fee', 'shopify_order', 'courier_ref', 'courier_status', 'free_kind'];   // free_kind (complimentary orders): 'complimentary' (a client) or 'sample' (a prospect)   // delivery_fee: paid to the courier, not toka revenue
+var ORDER_HEADERS = ['order_pk', 'invoice_no', 'order_date', 'customer_fk', 'customer_name', 'channel', 'paid', 'paid_date', 'deduct_stock', 'notes', 'complimentary', 'delivery', 'delivery_fee', 'shopify_order', 'courier_ref', 'courier_status', 'free_kind', 'payment'];   // payment: how the customer pays — whish, cash, veloz (cash on delivery, Veloz pays out later), transfer   // free_kind (complimentary orders): 'complimentary' (a client) or 'sample' (a prospect)   // delivery_fee: paid to the courier, not toka revenue
 var LINE_HEADERS = ['line_pk', 'order_fk', 'size', 'flavour', 'qty', 'unit_price', 'bottling', 'manual_price'];   // bottling: the batch sold (Bottle inventory key "<date>|<bottle IDs>"), empty = any
 var CUSTOMER_HEADERS = ['customer_pk', 'name', 'alias', 'type', 'contact_person', 'phone', 'email', 'address', 'area', 'reorder_days', 'notes', 'created_date', 'reached_out'];   // reached_out: date we last reached out about a reorder
 
@@ -726,6 +726,17 @@ function deleteRowsWhere_(sh, col, val) {
 function getCustomersSheet_() { return ensureSheet_(CUSTOMERS_SHEET, CUSTOMER_HEADERS); }
 function getSalesLinesSheet_() { return ensureSheet_(SALES_LINES_SHEET, LINE_HEADERS); }
 function getOrdersSheet_() { return ensureSheet_(SALES_SHEET, ORDER_HEADERS); }
+
+// Money page: one row each time a balance is counted (place = rev_eur,
+// rev_usd, whish, cash, sales_cash, or eur_rate for the euro rate).
+var MONEY_SHEET = 'Money';
+var MONEY_HEADERS = ['count_pk', 'count_date', 'place', 'amount', 'note'];
+function getMoneySheet_() { return ensureSheet_(MONEY_SHEET, MONEY_HEADERS); }
+function readMoneyCounts_() {
+  return readSheetObjects_(getMoneySheet_(), 'count_pk').map(function (r) {
+    return { id: String(r.count_pk), date: ymd_(r.count_date), place: String(r.place || ''), amount: r.amount === '' ? '' : Number(r.amount), note: String(r.note || '') };
+  });
+}
 
 function nextInvoiceNo_(dateIso, existing) {
   var year = String(dateIso || ymd_(new Date())).slice(0, 4);
@@ -778,7 +789,7 @@ function readAllOrders_() {
       channel: String(o.channel || 'b2c').toLowerCase(), paid: truthy_(o.paid), paidDate: ymd_(o.paid_date),
       deductStock: truthy_(o.deduct_stock), notes: String(o.notes || ''), complimentary: truthy_(o.complimentary), freeKind: truthy_(o.complimentary) ? (String(o.free_kind || '').toLowerCase() === 'sample' ? 'sample' : 'complimentary') : '',
       delivery: String(o.delivery || ''), deliveryFee: o.delivery_fee === '' || o.delivery_fee == null ? '' : o.delivery_fee, shopifyOrder: String(o.shopify_order || ''),
-      courierRef: String(o.courier_ref || ''), courierStatus: String(o.courier_status || ''),
+      courierRef: String(o.courier_ref || ''), courierStatus: String(o.courier_status || ''), payment: String(o.payment || '').toLowerCase(),
       lines: lines[String(o.order_pk)] || []
     };
   });
@@ -818,7 +829,7 @@ function saveOrder_(o, customer) {
     var orow = rowFrom_({ order_pk: o.id, invoice_no: o.invoiceNo, order_date: o.date || '', customer_fk: o.customerId || '',
       customer_name: o.customerName || '', channel: String(o.channel || 'b2c').toLowerCase(), paid: o.paid ? 'yes' : '', paid_date: o.paidDate || '',
       deduct_stock: o.deductStock ? 'yes' : '', notes: o.notes || '', complimentary: o.complimentary ? 'yes' : '', free_kind: o.complimentary ? (o.freeKind === 'sample' ? 'sample' : 'complimentary') : '',
-      delivery: String(o.delivery || '').toLowerCase(), delivery_fee: (o.deliveryFee == null ? '' : o.deliveryFee), shopify_order: o.shopifyOrder || '', courier_ref: o.courierRef || '', courier_status: String(o.courierStatus || '').toLowerCase() }, on, omap);
+      delivery: String(o.delivery || '').toLowerCase(), delivery_fee: (o.deliveryFee == null ? '' : o.deliveryFee), shopify_order: o.shopifyOrder || '', courier_ref: o.courierRef || '', courier_status: String(o.courierStatus || '').toLowerCase(), payment: String(o.payment || '').toLowerCase() }, on, omap);
     var r = findRowByKey_(osh, omap, 'order_pk', o.id);
     if (r === -1) osh.appendRow(orow); else osh.getRange(r, 1, 1, on).setValues([orow]);
 
@@ -941,7 +952,8 @@ function importShopifyOrder_(so, existingNos, customers) {
   var o = { invoiceNo: so.order_name || ('#' + so.order),   // Shopify's own order number is the invoice number
     date: so.date || ymd_(new Date()), customerId: cust.id, customerName: cust.name, channel: 'b2c',   // Shopify is only used for b2c
     paid: paid, paidDate: paid ? (so.date || '') : '', deductStock: true, notes: notes.join(' · '), lines: lines,
-    delivery: deliv ? (/pick/.test(deliv) ? 'pickup' : 'delivery') : '', deliveryFee: so.delivery_fee, shopifyOrder: so.order };
+    delivery: deliv ? (/pick/.test(deliv) ? 'pickup' : 'delivery') : '', deliveryFee: so.delivery_fee, shopifyOrder: so.order,
+    payment: /whish/i.test(so.gateway || '') ? 'whish' : (/cash on delivery|\bcod\b/i.test(so.gateway || '') ? 'veloz' : '') };
   var r = saveOrder_(o, newCust);
   existingNos[so.order] = 1;
   return r;
@@ -1622,6 +1634,25 @@ function doGet(e) {
   if (action === 'getBottleInventory') {
     return json_({ ok: true, bottleInventory: readAllBottleInv_() });
   }
+  // ---- Money page: counted balances per place (Revolut EUR/USD, Whish,
+  // cash, sales cash) and the euro rate, one row per count ----
+  if (action === 'getMoney') return json_({ ok: true, counts: readMoneyCounts_() });
+  if (action === 'saveMoneyCount') {
+    var mc = body.count || {};
+    if (!mc.place) return json_({ ok: false, error: 'no place' });
+    var msh = getMoneySheet_(), mmap = headerMap_(msh), mn = msh.getLastColumn();
+    if (!mc.id) mc.id = Utilities.getUuid();
+    var mrow = rowFrom_({ count_pk: mc.id, count_date: mc.date || ymd_(new Date()), place: String(mc.place), amount: mc.amount, note: mc.note || '' }, mn, mmap);
+    var mr = findRowByKey_(msh, mmap, 'count_pk', mc.id);
+    if (mr === -1) msh.appendRow(mrow); else msh.getRange(mr, 1, 1, mn).setValues([mrow]);
+    return json_({ ok: true, id: mc.id });
+  }
+  if (action === 'deleteMoneyCount') {
+    var dsh = getMoneySheet_();
+    deleteRowsWhere_(dsh, 'count_pk', body.id);
+    return json_({ ok: true });
+  }
+
   if (action === 'getExpenses') {
     return json_({ ok: true, expenses: readAllExpenses_() });
   }
