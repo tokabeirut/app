@@ -1272,6 +1272,12 @@
 #view-bottlecalc .bc-pct-input { width: 62px; text-align: right; border: 1px solid var(--border); border-radius: 20px; padding: 3px 7px; font-family: 'DM Sans', sans-serif; font-weight: 400; letter-spacing: 0.03em; font-variant-numeric: tabular-nums lining-nums; font-size: 0.88rem; background: var(--surface2); color: var(--ink); -webkit-appearance: none; }
 #view-bottlecalc .bc-box { width: 160px; height: 160px; box-sizing: border-box; border: 2px solid var(--ink); border-radius: var(--radius-sm); background: var(--surface); display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; -webkit-align-items: center; align-items: center; justify-content: center; gap: 8px; padding: 10px; }
 #view-bottlecalc .bc-box-input { width: 100%; max-width: 100%; box-sizing: border-box; margin: 0; border: none; background: transparent; text-align: center; font-family: 'DM Sans', sans-serif; font-weight: 400; letter-spacing: 0.03em; font-variant-numeric: tabular-nums lining-nums; font-weight: 700; font-size: 2.1rem; color: var(--ink); outline: none; -webkit-appearance: none; padding: 0; }
+/* "±" before a worked-out number (not the one typed in); placeholder 0 hides on click. */
+#view-bottlecalc .bc-box { position: relative; }
+#view-bottlecalc .bc-pm { position: absolute; left: 18px; top: 50%; -webkit-transform: translateY(-80%); transform: translateY(-80%); font-size: 1.6rem; color: var(--ink-faint); visibility: hidden; }
+#view-bottlecalc .bc-box.bc-approx .bc-pm { visibility: visible; }
+#view-bottlecalc .bc-box-input:focus::placeholder { color: transparent; }
+#view-bottlecalc .bc-box-input:focus::-webkit-input-placeholder { color: transparent; }
 #view-bottlecalc .bc-box-unit { font-size: 0.76rem; color: var(--ink-faint); text-align: center; line-height: 1.35; }
 #view-bottlecalc .bc-arrow-wrap { display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; -webkit-align-items: center; align-items: center; }
 #view-bottlecalc .bc-arrow { width: 90px; height: 160px; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; justify-content: center; font-size: 1.9rem; color: var(--ink-faint); }
@@ -2466,14 +2472,14 @@
   </div>
   <div class="content-head">
     <div class="content-title">Volume converter</div>
-    <div class="content-sub">Fill in any one box &mdash; litres, small bottles or big bottles &mdash; and the other two fill in on their own, at whatever small/big split you set above them.</div>
+    <div class="content-sub">Fill in any one box &mdash; litres, small bottles or big bottles &mdash; and the other two fill in on their own, at whatever small/big split you set above them. The worked-out numbers (±) count on the usual loss when bottling: about 1 in 8 bottles (36 L gave 42 big bottles, not 48).</div>
   </div>
   <div class="ft-page">
     <div class="bc-diagram">
       <div class="bc-box-group">
         <div class="bc-pct-box bc-pct-box-spacer" aria-hidden="true">&nbsp;</div>
         <div class="bc-box bc-box-liters">
-          <input type="number" id="bc-liters" class="bc-box-input" placeholder="0" min="0" step="0.1" oninput="bcOnEdit('L')" />
+          <span class="bc-pm" aria-hidden="true">±</span><input type="number" id="bc-liters" class="bc-box-input" placeholder="0" min="0" step="0.1" oninput="bcOnEdit('L')" />
           <div class="bc-box-unit">litres of kombucha</div>
         </div>
       </div>
@@ -2488,7 +2494,7 @@
             <span>%</span>
           </div>
           <div class="bc-box">
-            <input type="number" id="bc-small" class="bc-box-input" placeholder="0" min="0" step="1" oninput="bcOnEdit('S')" />
+            <span class="bc-pm" aria-hidden="true">±</span><input type="number" id="bc-small" class="bc-box-input" placeholder="0" min="0" step="1" oninput="bcOnEdit('S')" />
             <div class="bc-box-unit">small bottles<br>(375 ml)</div>
           </div>
         </div>
@@ -2498,7 +2504,7 @@
             <span>%</span>
           </div>
           <div class="bc-box">
-            <input type="number" id="bc-big" class="bc-box-input" placeholder="0" min="0" step="1" oninput="bcOnEdit('B')" />
+            <span class="bc-pm" aria-hidden="true">±</span><input type="number" id="bc-big" class="bc-box-input" placeholder="0" min="0" step="1" oninput="bcOnEdit('B')" />
             <div class="bc-box-unit">big bottles<br>(750 ml)</div>
           </div>
         </div>
@@ -16823,6 +16829,11 @@ function ftCalc() {
    typed into last — that's the "anchor" every recalculation holds fixed,
    including when the percentage split itself changes. */
 var BC_SMALL_L = 0.375, BC_BIG_L = 0.75;
+// Real bottlings come out lower than the pure maths (kombucha left in the
+// machine, bottles filled a little fuller…): 36 L gave 42 big bottles, not
+// 48, so 42/48 of the litres end up in bottles. Worked-out numbers get a ±.
+var BC_YIELD = 42 / 48;
+function bcMarkApprox(id, on) { var el = document.getElementById(id); if (el && el.parentNode) el.parentNode.classList.toggle('bc-approx', !!on); }
 var bcLastEdited = null; // 'L' | 'S' | 'B'
 function bcVal(id) {
   var el = document.getElementById(id);
@@ -16833,12 +16844,16 @@ function bcVal(id) {
 function bcSetBottles(id, v) {
   var el = document.getElementById(id);
   if (!el) return;
-  el.value = (v == null || isNaN(v) || v < 0) ? '' : Math.round(v);
+  var ok = !(v == null || isNaN(v) || v < 0);
+  el.value = ok ? Math.floor(v) : '';
+  bcMarkApprox(id, ok);
 }
 function bcSetLitres(v) {
   var el = document.getElementById('bc-liters');
   if (!el) return;
-  el.value = (v == null || isNaN(v) || v < 0) ? '' : (Math.round(v * 10) / 10);
+  var ok = !(v == null || isNaN(v) || v < 0);
+  el.value = ok ? (Math.round(v * 10) / 10) : '';
+  bcMarkApprox('bc-liters', ok);
 }
 // Reads the small% box (defaulting to 2/3 if blank/invalid) and returns the
 // split as fractions of total bottle COUNT.
@@ -16850,6 +16865,7 @@ function bcPctFrac() {
 }
 function bcOnEdit(which) {
   bcLastEdited = which;
+  bcMarkApprox(which === 'L' ? 'bc-liters' : which === 'S' ? 'bc-small' : 'bc-big', false);   // typed in: no ±
   bcRecalcFromAnchor();
 }
 // Editing one percentage box updates its counterpart so they always sum to
@@ -16877,7 +16893,7 @@ function bcRecalcFromAnchor() {
     var L = bcVal('bc-liters');
     if (L == null || L <= 0) { bcSetBottles('bc-small', null); bcSetBottles('bc-big', null); return; }
     var perUnitL = sFrac * BC_SMALL_L + bFrac * BC_BIG_L;
-    var totalUnits = perUnitL > 0 ? L / perUnitL : 0;
+    var totalUnits = perUnitL > 0 ? L * BC_YIELD / perUnitL : 0;   // after the usual loss
     bcSetBottles('bc-small', totalUnits * sFrac);
     bcSetBottles('bc-big', totalUnits * bFrac);
   } else if (bcLastEdited === 'S') {
@@ -16886,14 +16902,14 @@ function bcRecalcFromAnchor() {
     if (sFrac <= 0) return; // can't derive a ratio from a 0% small share
     var B = (S / sFrac) * bFrac;
     bcSetBottles('bc-big', B);
-    bcSetLitres(S * BC_SMALL_L + B * BC_BIG_L);
+    bcSetLitres((S * BC_SMALL_L + B * BC_BIG_L) / BC_YIELD);   // litres needed, loss included
   } else if (bcLastEdited === 'B') {
     var B2 = bcVal('bc-big');
     if (B2 == null || B2 < 0) { bcSetBottles('bc-small', null); bcSetLitres(null); return; }
     if (bFrac <= 0) return; // can't derive a ratio from a 0% big share
     var S2 = (B2 / bFrac) * sFrac;
     bcSetBottles('bc-small', S2);
-    bcSetLitres(S2 * BC_SMALL_L + B2 * BC_BIG_L);
+    bcSetLitres((S2 * BC_SMALL_L + B2 * BC_BIG_L) / BC_YIELD);
   }
 }
 
