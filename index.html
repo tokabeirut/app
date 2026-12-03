@@ -10545,7 +10545,7 @@ function openOrderDrawer(id) {
   document.getElementById('o-date').value = o ? (o.date || todayISO()) : todayISO();
   document.getElementById('o-customer').value = o ? (customerDisplayName(customerForOrder(o)) || o.customerName || '') : '';
   document.getElementById('o-channel').value = o ? (o.channel || 'b2c') : 'b2c';
-  document.getElementById('o-paid').checked = o ? !!o.paid : true;
+  document.getElementById('o-paid').checked = o ? !!o.paid : false;   // new orders start unpaid
   document.getElementById('o-paid-date').value = (o && o.paid) ? (o.paidDate || '') : '';
   onOrderPaidChange();
   document.getElementById('o-kind').value = isSampleOrder(o) ? 'sample' : (o && o.complimentary) ? 'complimentary' : 'order';
