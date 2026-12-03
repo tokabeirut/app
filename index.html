@@ -8320,7 +8320,7 @@ function cellEd(inner, opts) {
 // lookup/commit function.
 function recKeyOf(rec) { return rec.uid != null ? rec.uid : rec.id; }
 function recArray(type) { return type === 'purchase' ? ingredientPurchases : type === 'order' ? orders : type === 'customer' ? customers : (type === 'batch' ? batches : (type === 'bottle' ? bottles : (type === 'infusion' ? infusions : (type === 'production' ? productionTasks : (type === 'bottleinv' ? bottleInventory : readings))))); }
-function rerenderType(type) { if (type === 'purchase') { renderSpiceInventory(); renderSupplyInventory(); } else if (type === 'order' || type === 'customer') renderSales(); else if (type === 'batch') renderTable(); else if (type === 'bottle') renderBottles(); else if (type === 'infusion') renderInfusions(); else if (type === 'production') renderProduction(); else if (type === 'bottleinv') renderBottleInventory(); else renderReadings(); }
+function rerenderType(type) { if (type === 'purchase') { renderSpiceInventory(); renderSupplyInventory(); } else if (type === 'order' || type === 'customer') { renderSales(); renderSupplyInventory(); } else if (type === 'batch') renderTable(); else if (type === 'bottle') renderBottles(); else if (type === 'infusion') renderInfusions(); else if (type === 'production') renderProduction(); else if (type === 'bottleinv') renderBottleInventory(); else renderReadings(); }
 function reloadType(type) { if (type === 'purchase') loadIngredientPurchases(function () { renderSpiceInventory(); renderSupplyInventory(); }); else if (type === 'order' || type === 'customer') loadSales(function () { renderSales(); }); else if (type === 'batch') loadData(); else if (type === 'bottle') loadBottles(); else if (type === 'infusion') loadInfusions(); else if (type === 'production') loadProductionTasks(); else if (type === 'bottleinv') loadBottleInventory(); else loadReadings(); }
 function commitInline(type, uidv, field, value) {
   var arr = recArray(type), rec = null;
@@ -9601,7 +9601,7 @@ var SUPPLY_LABELS = [{ name: 'small labels', size: 'small (375ml)' }, { name: 'b
 function supplyLabelOf(name) { var k = ingKey(name); return SUPPLY_LABELS.filter(function (l) { return l.name === k; })[0] || null; }
 function supplyNames() {
   var seen = {}, out = [];
-  SUPPLY_LABELS.map(function (l) { return l.name; }).concat(supplyPurchases().map(function (p) { return p.ingredient; })).forEach(function (n) {
+  SUPPLY_LABELS.map(function (l) { return l.name; }).concat(BOX_STOCK.items.map(function (b) { return b.name; }), supplyPurchases().map(function (p) { return p.ingredient; })).forEach(function (n) {
     var k = ingKey(n); if (!k || seen[k]) return; seen[k] = true; out.push(String(n).trim());
   });
   return out;
@@ -9623,8 +9623,36 @@ function labelUsage() {
   Object.keys(LABEL_STOCK.usedUpTo).forEach(function (sz) { used[sz] = (used[sz] || 0) + LABEL_STOCK.usedUpTo[sz].n; });
   return used;
 }
+// Carrier boxes (built in, BOX_STOCK): used up automatically by every order
+// and complimentary order from BOX_STOCK.since on (samples/events don't get
+// boxes). Per order: small bottles go in boxes of 6, big in boxes of 4; a
+// rest of 2+ takes another full box, a rest of 1 takes a single box; one
+// small + one big left over share one single box.
+var BOX_STOCK = { since: '2026-11-26', items: [
+  { name: 'boxes for 6 small', key: 'six', bought: 1200 },
+  { name: 'boxes for 4 big', key: 'four', bought: 1500 },
+  { name: 'single bottle boxes', key: 'single', bought: 100 }] };
+function supplyBoxOf(name) { var k = ingKey(name); return BOX_STOCK.items.filter(function (b) { return b.name === k; })[0] || null; }
+function boxesForOrder(o) {
+  var S = orderQtyOfSize(o, '375'), B = orderQtyOfSize(o, '750');
+  var r = { six: Math.floor(S / 6), four: Math.floor(B / 4), single: 0 };
+  var rs = S % 6, rb = B % 4;
+  if (rs >= 2) r.six++;
+  if (rb >= 2) r.four++;
+  var ones = (rs === 1 ? 1 : 0) + (rb === 1 ? 1 : 0);
+  if (ones) r.single = 1;   // 1 small, 1 big, or 1 small + 1 big together
+  return r;
+}
+function boxUsage() {
+  var used = { six: 0, four: 0, single: 0 };
+  orders.forEach(function (o) {
+    if (String(o.date || '') < BOX_STOCK.since || isSampleOrder(o)) return;
+    var r = boxesForOrder(o); used.six += r.six; used.four += r.four; used.single += r.single;
+  });
+  return used;
+}
 function supplyStock(name) {
-  var k = ingKey(name), lab = supplyLabelOf(name);
+  var k = ingKey(name), lab = supplyLabelOf(name), box = supplyBoxOf(name);
   var ents = supplyPurchases().filter(function (p) { return ingKey(p.ingredient) === k; });
   var bought = 0, usedManual = 0, since = '';
   ents.forEach(function (p) { var a = ingNum(p.amount); if (a > 0) bought += a; else usedManual += -a; if (p.date && (!since || p.date < since)) since = p.date; });
@@ -9636,15 +9664,20 @@ function supplyStock(name) {
     usedAuto = (labelUsage()[lab.size] || 0) - fx;   // the built-in hand count counts as "by hand"
     usedManual += fx;
   }
+  if (box) {
+    bought += box.bought;
+    if (!since || BOX_STOCK.since < since) since = BOX_STOCK.since;
+    usedAuto = boxUsage()[box.key] || 0;
+  }
   var used = usedManual + usedAuto;
-  return { name: name, bought: bought, used: used, usedAuto: usedAuto, usedManual: usedManual, left: bought - used, since: since, has: !!(ents.length || lab) };
+  return { name: name, bought: bought, used: used, usedAuto: usedAuto, usedManual: usedManual, left: bought - used, since: since, has: !!(ents.length || lab || box), autoLbl: box ? 'Orders' : 'Bottling' };
 }
 function fmtPcs(n) { return (n < 0 ? '\u2212' : '') + fmtNum(Math.abs(Math.round(n))); }
 function renderSupplyInventory() {
   var body = document.getElementById('supplies-body');
   if (!body) return;
   var sub = document.getElementById('supplies-sub');
-  if (sub) sub.textContent = 'Labels and other supplies \u2014 what you bought minus what\u2019s been used. Labels are used up by green amber bottlings automatically (front + back = 1).';
+  if (sub) sub.textContent = 'Labels and other supplies \u2014 what you bought minus what\u2019s been used. Labels are used up by green amber bottlings automatically (front + back = 1). Boxes are used up by orders and complimentary orders automatically (not samples): 6 small or 4 big per box, a single bottle (or 1 small + 1 big) in a single box.';
   var h = '<div class="ing-grid">';
   supplyNames().map(supplyStock).forEach(function (s) {
     var pct = s.bought > 0 ? Math.max(0, Math.min(100, s.left / s.bought * 100)) : 0;
@@ -9659,13 +9692,13 @@ function renderSupplyInventory() {
       h += '<div class="ing-left' + (s.left < 0 ? ' neg' : '') + '">' + fmtPcs(s.left) + '<span class="ing-left-lbl"> left</span></div>'
         + '<div class="ing-bar"><div class="ing-bar-fill" style="width:' + pct.toFixed(1) + '%"></div></div>'
         + '<div class="ing-note">Bought ' + fmtPcs(s.bought) + ' \u00b7 used ' + fmtPcs(s.used) + (s.since ? ' since ' + esc(fmtDate(s.since)) : '') + '</div>'
-        + (s.usedAuto ? '<div class="ing-note faint">' + esc('Bottling ' + fmtPcs(s.usedAuto) + (s.usedManual ? ' \u00b7 logged by hand ' + fmtPcs(s.usedManual) : '')) + '</div>' : '');
+        + (s.usedAuto ? '<div class="ing-note faint">' + esc(s.autoLbl + ' ' + fmtPcs(s.usedAuto) + (s.usedManual ? ' \u00b7 logged by hand ' + fmtPcs(s.usedManual) : '')) + '</div>' : '');
     }
     h += '</div>';
   });
   h += '</div>';
   var list = supplyPurchases().sort(function (a, b) { return (b.date || '').localeCompare(a.date || '') || String(b.id).localeCompare(String(a.id)); });
-  h += '<div class="content-head ing-log-head"><div class="content-title">Entries</div><div class="content-sub">Bought and used by hand. The first label stock is built in.</div></div>';
+  h += '<div class="content-head ing-log-head"><div class="content-title">Entries</div><div class="content-sub">Bought and used by hand. The first label and box stock is built in.</div></div>';
   h += '<div class="table-wrap"><div class="table-scroll"><table class="ing-table"><thead><tr><th>Date</th><th>Item</th><th></th><th>Pieces</th><th>Notes</th><th></th></tr></thead><tbody>';
   // Built-in label rows join the logged entries; all newest date first.
   var rows = list.map(function (p) { return { date: p.date || '', p: p }; });
@@ -9673,6 +9706,9 @@ function renderSupplyInventory() {
     rows.push({ date: LABEL_STOCK.purchased, html: '<tr class="muted"><td class="mono">' + esc(fmtDate(LABEL_STOCK.purchased)) + '</td><td>' + esc(l.name) + '</td><td>bought</td><td class="mono">' + esc(fmtNum(LABEL_STOCK.bought[l.size] || 0)) + '</td><td>first label stock (built in)</td><td></td></tr>' });
     var fx = LABEL_STOCK.usedUpTo[l.size];
     if (fx) rows.push({ date: fx.date, html: '<tr class="muted"><td class="mono">' + esc(fmtDate(fx.date)) + '</td><td>' + esc(l.name) + '</td><td>used</td><td class="mono">' + esc(fmtNum(fx.n)) + '</td><td>counted by hand up to this date (built in)</td><td></td></tr>' });
+  });
+  BOX_STOCK.items.forEach(function (b) {
+    rows.push({ date: BOX_STOCK.since, html: '<tr class="muted"><td class="mono">' + esc(fmtDate(BOX_STOCK.since)) + '</td><td>' + esc(b.name) + '</td><td>bought</td><td class="mono">' + esc(fmtNum(b.bought)) + '</td><td>first box stock (built in) \u00b7 counted from this date</td><td></td></tr>' });
   });
   rows.sort(function (a, b) { return a.date < b.date ? 1 : (a.date > b.date ? -1 : 0); });
   rows.forEach(function (r) {
@@ -9737,6 +9773,7 @@ function loadSales(cb) {
     customers = res.customers || [];
     normSales();
     if (res.invoiceSettings) invoiceSettings = res.invoiceSettings;
+    try { renderSupplyInventory(); } catch (e) {}   // boxes are used by orders
     // Veloz stock depends on which orders Veloz delivered: refresh the counts.
     if (typeof renderBottleInventory === 'function' && bottleInventory && bottleInventory.length) { try { renderBottleInventory(); } catch (e) {} }
     try { refreshVelozAlert(); } catch (e) {}
