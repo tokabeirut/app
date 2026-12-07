@@ -545,6 +545,13 @@
   .fridge-item { -webkit-align-items: flex-start; align-items: flex-start; }
   .fridge-item .task-check { margin-top: 1px; }
   .fridge-item.done { opacity: 0.6; }
+  .cust-pick-wrap { position: relative; }
+  .cust-pick { position: absolute; left: 0; right: 0; top: 100%; margin-top: 4px; z-index: 50; max-height: 260px; overflow-y: auto; -webkit-overflow-scrolling: touch; background: var(--card, #fff); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,0.10); }
+  .cust-pick[hidden] { display: none; }
+  .cust-pick-item { padding: 10px 12px; font-size: 0.9rem; cursor: pointer; border-bottom: 1px solid var(--border); }
+  .cust-pick-item:last-child { border-bottom: 0; }
+  .cust-pick-item:hover, .cust-pick-item:active { background: var(--bg); }
+  .cust-pick-item .muted { font-size: 0.78rem; margin-left: 6px; }
   .f2-days { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; gap: 8px; margin-top: 4px; font-size: 0.75rem; color: var(--ink-faint); }
   .f2-blocks { display: -webkit-inline-flex; display: inline-flex; gap: 3px; }
   .f2-blocks i { display: block; width: 14px; height: 6px; border-radius: 2px; background: var(--border); }
@@ -2139,7 +2146,10 @@
     </div>
     <div class="form-group">
       <label id="o-customer-label">Customer</label>
-      <input type="text" id="o-customer" list="crm-customer-list" placeholder="pick a customer or type a new name" autocomplete="off" oninput="onOrderCustomerInput()" />
+      <div class="cust-pick-wrap">
+        <input type="text" id="o-customer" placeholder="pick a customer or type a new name" autocomplete="off" oninput="onOrderCustomerInput(); custPickShow()" onfocus="custPickShow()" onblur="custPickHideSoon()" onkeydown="if(event.key==='Escape')custPickHide()" />
+        <div class="cust-pick" id="o-customer-pick" hidden></div>
+      </div>
       <div class="hint" id="o-customer-hint"></div>
     </div>
     <div class="form-group">
@@ -10625,6 +10635,33 @@ function onOrderChannelChange() {
   if (!editingOrderId) { document.getElementById('o-paid').checked = val('o-channel') !== 'b2b'; onOrderPaidChange(); }
   updateOrderTotal();
 }
+/* ---- Customer picker (sales form) ----
+   The browser's own suggestion list (datalist) barely shows on phones, so
+   the customer field has its own drop-down: all customers when empty, the
+   matching ones while typing (alias or official name). Tap one to fill it
+   in; a name that isn't in the list is a new customer, as before. */
+function custPickShow() {
+  var box = document.getElementById('o-customer-pick'); if (!box) return;
+  var q = val('o-customer').trim().toLowerCase();
+  var list = customers.map(function (c) { return { c: c, d: customerDisplayName(c) }; })
+    .filter(function (x) { return x.d && (!q || x.d.toLowerCase().indexOf(q) >= 0 || String(x.c.name || '').toLowerCase().indexOf(q) >= 0); })
+    .sort(function (a, b) { return a.d.toLowerCase().localeCompare(b.d.toLowerCase()); });
+  if (!list.length || (list.length === 1 && list[0].d.toLowerCase() === q)) { box.hidden = true; return; }
+  box.innerHTML = list.map(function (x, i) {
+    var sub = x.c.name && x.c.name !== x.d ? ' <span class="muted">' + esc(x.c.name) + '</span>' : '';
+    return '<div class="cust-pick-item" data-i="' + i + '" onpointerdown="event.preventDefault(); custPickChoose(this)">' + esc(x.d) + sub + '</div>';
+  }).join('');
+  custPickShow.list = list;
+  box.hidden = false;
+}
+function custPickChoose(el) {
+  var x = (custPickShow.list || [])[+el.getAttribute('data-i')]; if (!x) return;
+  document.getElementById('o-customer').value = x.d;
+  custPickHide();
+  onOrderCustomerInput();
+}
+function custPickHide() { var box = document.getElementById('o-customer-pick'); if (box) box.hidden = true; }
+function custPickHideSoon() { setTimeout(custPickHide, 150); }
 function onOrderCustomerInput() {
   var c = customerByName(val('o-customer'));
   applyAllLinePrices(); updateOrderTotal();   // B2B monthly volume depends on the customer
