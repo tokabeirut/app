@@ -4032,15 +4032,32 @@ function expEurRate(date, cb) {
   if (d > todayISO()) d = todayISO();
   if (expEurCache[d]) { cb(expEurCache[d], true); return; }
   var done = false;
-  function fallback() { if (done) return; done = true; cb(moneyRate(), false); }
+  function fallback() { if (done) return; done = true; var l = expLastEurRate(); cb(l ? l.rate : moneyRate(), false, l); }
   var t = setTimeout(fallback, 6000);
   try {
     fetch('https://api.frankfurter.dev/v1/' + d + '?base=EUR&symbols=USD').then(function (r) { return r.json(); }).then(function (j) {
       var v = j && j.rates && parseFloat(j.rates.USD);
       if (done) return; clearTimeout(t);
-      if (v > 0) { done = true; expEurCache[d] = v; cb(v, true); } else fallback();
+      if (v > 0) {
+        done = true; expEurCache[d] = v;
+        try { var o = JSON.parse(localStorage.getItem(EXP_EUR_LAST_KEY) || 'null'); if (!o || !(o.date > d)) localStorage.setItem(EXP_EUR_LAST_KEY, JSON.stringify({ date: d, rate: v })); } catch (ex) {}
+        cb(v, true);
+      } else fallback();
     }).catch(function () { clearTimeout(t); fallback(); });
   } catch (ex) { clearTimeout(t); fallback(); }
+}
+// The last known EUR rate, for when the day's rate can't be fetched: the
+// newest of the last rate fetched on this device and the newest eurRate
+// saved on an expense. null if there's none (then the Balance EUR rate).
+var EXP_EUR_LAST_KEY = 'toka_exp_eur_last';
+function expLastEurRate() {
+  var best = null;
+  try { var o = JSON.parse(localStorage.getItem(EXP_EUR_LAST_KEY) || 'null'); if (o && parseFloat(o.rate) > 0) best = { date: String(o.date || ''), rate: parseFloat(o.rate) }; } catch (ex) {}
+  (expenses || []).forEach(function (e) {
+    var r = parseFloat(e.eurRate), d = expFmtDate(e.date);
+    if (r > 0 && (!best || d > best.date)) best = { date: d, rate: r };
+  });
+  return best;
 }
 function expAmtNum(v) { return parseFloat(String(v || '').replace(/,/g, '')); }
 // dollars for an amount paid in `cur` (eur = EUR → USD rate)
@@ -4070,10 +4087,10 @@ function expAmtHint(w) {
     return;
   }
   el.textContent = 'getting the euro rate of ' + fmtDate(date) + '…';
-  expEurRate(date, function (r, live) {
+  expEurRate(date, function (r, live, last) {
     if (seq !== expHintSeq[w]) return;
     expEurFor[w] = { date: date, rate: r };
-    el.textContent = (amt > 0 ? '= $' + fmtUSD(amt * r) + ' · ' : '') + '1 EUR = ' + r.toFixed(4) + ' USD' + (live ? ' (rate of ' + fmtDate(date) + ')' : ' (couldn’t get the day’s rate: Balance rate used)');
+    el.textContent = (amt > 0 ? '= $' + fmtUSD(amt * r) + ' · ' : '') + '1 EUR = ' + r.toFixed(4) + ' USD' + (live ? ' (rate of ' + fmtDate(date) + ')' : (last ? ' (couldn’t get the day’s rate: last rate used, of ' + fmtDate(last.date) + ')' : ' (couldn’t get the day’s rate: Balance rate used)'));
   });
 }
 function expFmtAmtField(w) {
