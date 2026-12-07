@@ -11129,7 +11129,8 @@ function invoiceHtml(o) {
     + '@media print{body{background:#fff}.bar{display:none}.page{box-shadow:none;margin:0;height:297mm;min-height:0}}'
     + '@media screen and (max-width:820px){.page{width:auto;margin:0;padding:0 20px}.parties,.foot{flex-direction:column;gap:18px}.parties .to{text-align:left}.bottom{height:auto;padding:14px 0 24px}.bottom .lbl,.bottom .row{position:static;margin-top:6px}.bottom .row{flex-wrap:wrap}}'
     + '</style></head><body>'
-    + '<div class="bar"><button onclick="window.print()">save as pdf / print</button><button class="g" onclick="window.close()">close</button></div>'
+    + '<div class="bar"><button id="pdfbtn" onclick="savePdf()">save as pdf / print</button><button class="g" onclick="window.close()">close</button></div>'
+    + invoicePdfScript((o.invoiceNo || 'invoice') + (c.name ? ' ' + c.name : ''))
     + '<div class="page">'
     + '<div class="head">' + (logo ? '<img class="logo" src="' + logo + '" alt="toka">' : '')
     + '<div class="contact">' + (contact ? '<div class="lbl">contact</div>' + contact : '') + '</div></div>'
@@ -11185,6 +11186,30 @@ function syncShopify() {
 function openPriceList(kind) {
   var w = window.open('price-lists/view.html?' + kind, '_blank');
   if (!w) alert('Your browser blocked the new window — allow pop-ups for this page and try again.');
+}
+// "save as pdf" on the invoice: on a computer the browser's print dialog
+// (sharp vector text); on a phone, where printing to PDF doesn't work from
+// the app, it draws the A4 page (html2canvas) into a real PDF file (jsPDF)
+// and opens the share sheet (Save to Files, WhatsApp, mail…); if sharing
+// isn't possible, it opens the PDF itself.
+function invoicePdfScript(fileName) {
+  var fn = String(fileName).replace(/[\\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() + '.pdf';
+  var js = 'var PDF_NAME=' + JSON.stringify(fn) + ',pdfFile=null;'
+    + 'function isPhone(){return window.matchMedia("(max-width:820px)").matches||/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);}'
+    + 'function loadJs(u){return new Promise(function(ok,no){var s=document.createElement("script");s.src=u;s.onload=ok;s.onerror=no;document.head.appendChild(s);});}'
+    + 'function sharePdf(){var b=document.getElementById("pdfbtn");'
+    +   'if(navigator.canShare&&navigator.canShare({files:[pdfFile]})){navigator.share({files:[pdfFile],title:PDF_NAME}).then(function(){b.textContent="save as pdf / print";},function(e){if(e&&e.name==="AbortError")return;b.textContent="share pdf";b.onclick=sharePdf;});}'
+    +   'else{location.href=URL.createObjectURL(pdfFile);}}'
+    + 'function savePdf(){if(!isPhone()){window.print();return;}'
+    +   'var b=document.getElementById("pdfbtn");if(pdfFile){sharePdf();return;}b.textContent="making pdf…";b.disabled=true;'
+    +   'Promise.all([loadJs("https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"),loadJs("https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"),document.fonts?document.fonts.ready:null])'
+    +   '.then(function(){return html2canvas(document.querySelector(".page"),{scale:2,windowWidth:1000,backgroundColor:"#ffffff",useCORS:true,'
+    +     'onclone:function(d){var pg=d.querySelector(".page");pg.style.boxShadow="none";pg.style.margin="0";}});})'
+    +   '.then(function(cv){var J=window.jspdf.jsPDF,h=Math.max(297,210*cv.height/cv.width);var pdf=new J({unit:"mm",format:[210,h]});'
+    +     'pdf.addImage(cv.toDataURL("image/jpeg",0.92),"JPEG",0,0,210,210*cv.height/cv.width);'
+    +     'pdfFile=new File([pdf.output("blob")],PDF_NAME,{type:"application/pdf"});b.disabled=false;b.textContent="share pdf";sharePdf();})'
+    +   '.catch(function(){b.disabled=false;b.textContent="save as pdf / print";alert("Couldn’t make the pdf — check the internet connection and try again.");});}';
+  return '<scr' + 'ipt>' + js + '</scr' + 'ipt>';
 }
 function openInvoice(id) {
   var o = findOrder(id);
