@@ -9830,7 +9830,7 @@ function renderSupplyInventory() {
      out after (its bottles ÷ that rate);
    - else (one order): last order + 30 days.
    Listed under "Time to reach out" from 2 days after that date
-   (CRM_REACH_AFTER_DAYS) until they order again. B2B: "Discount reminder" in
+   (CRM_REACH_AFTER_DAYS) until they order again — b2b customers only. B2B: "Discount reminder" in
    the last 2 days of their 30-day period (B2B_REMIND_DAY). */
 var orders = [];
 var customers = [];
@@ -10322,7 +10322,7 @@ function crmNudgeHtml() {
     // From 2 days after their predicted run-out date until we've reached out
     // (WhatsApp button or "reached out"); not while the discount reminder
     // already covers them. A new order gives a new date, so it comes back.
-    .filter(function (x) { return x.ins.n && x.ins.daysLeft <= -CRM_REACH_AFTER_DAYS && !discIds[x.c.id] && !(x.c.reachedOut && x.c.reachedOut >= x.ins.next); })
+    .filter(function (x) { return x.c.type === 'b2b' && x.ins.n && x.ins.daysLeft <= -CRM_REACH_AFTER_DAYS && !discIds[x.c.id] && !(x.c.reachedOut && x.c.reachedOut >= x.ins.next); })
     .sort(function (a, b) { return a.ins.daysLeft - b.ins.daysLeft; });
   if (!due.length) return '';
   return '<div class="crm-nudge"><div class="crm-nudge-title">Time to reach out <span class="crm-nudge-count">' + due.length + '</span></div><div class="crm-nudge-list">'
@@ -10667,7 +10667,9 @@ function onOrderCustomerInput() {
   applyAllLinePrices(); updateOrderTotal();   // B2B monthly volume depends on the customer
   var hint = document.getElementById('o-customer-hint');
   if (c) {
-    if (c.type && document.getElementById('o-channel').value !== c.type) { document.getElementById('o-channel').value = c.type; onOrderChannelChange(); }
+    // the customer's channel (b2c when not set, as in the Customers table)
+    var cType = c.type === 'b2b' ? 'b2b' : 'b2c';
+    if (document.getElementById('o-channel').value !== cType) { document.getElementById('o-channel').value = cType; onOrderChannelChange(); }
     hint.textContent = 'Existing customer' + (c.phone ? ' · ' + fmtPhone(c.phone) : '') + '.';
   } else {
     hint.textContent = val('o-customer').trim() ? 'New customer — added to Customers when you save (fill in their details there later).' : '';
