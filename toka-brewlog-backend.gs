@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '78 (Veloz payout date on orders)';
+var VERSION = '79 (expense currency: USD / LBP / EUR)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -1304,6 +1304,18 @@ function getExpensesSheet_() {
   return sheet;
 }
 
+// Expense currency columns (v79): the amount as paid (amountPaid), its
+// currency (USD / LBP / EUR) and, for euros, the EUR → USD rate used
+// (eurRate). Added to the sheet the first time they're needed.
+var EXPENSE_FX_COLS = ['currency', 'amountPaid', 'eurRate'];
+function ensureExpenseFxCols_(sheet) {
+  var h = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  EXPENSE_FX_COLS.forEach(function (c) {
+    if (h.indexOf(c) === -1) { sheet.getRange(1, h.length + 1).setValue(c).setFontWeight('bold'); h.push(c); }
+  });
+  return h;
+}
+
 function getOrCreateExpenseFolder_(name) {
   var folders = DriveApp.getFoldersByName(name);
   if (folders.hasNext()) return folders.next();
@@ -1837,6 +1849,7 @@ function handleAction_(body) {
   }
   if (action === 'updateExpense') {
     var ueSheet = getExpensesSheet_();
+    if (body.currency !== undefined) ensureExpenseFxCols_(ueSheet);
     var ueRows = ueSheet.getDataRange().getValues();
     var ueHeaders = ueRows[0];
     var ueIdCol = ueHeaders.indexOf('id');
@@ -1859,6 +1872,11 @@ function handleAction_(body) {
           setCol('rateAtEntry', body.rateAtEntry);
           // only touch linkedTo/autoNote when the caller explicitly sends
           // them, so plain field edits never clobber an existing link
+          if (body.currency !== undefined) {
+            setCol('currency', body.currency || '');
+            setCol('amountPaid', body.amountPaid === undefined ? '' : body.amountPaid);
+            setCol('eurRate', body.eurRate || '');
+          }
           if (body.linkedTo !== undefined) setCol('linkedTo', body.linkedTo || '');
           if (body.autoNote !== undefined) setCol('autoNote', body.autoNote || '');
           if (body.clearReceipt) {
@@ -1905,8 +1923,9 @@ function handleAction_(body) {
         aeReceiptUrl, aeReceiptFileId, body.receiptName || '', body.receiptType || '',
         new Date().toISOString()
       ]);
+      if (body.currency) ensureExpenseFxCols_(aeSheet);
       var aeHeadersNow = aeSheet.getRange(1, 1, 1, aeSheet.getLastColumn()).getValues()[0];
-      var aeExtraCols = ['linkedTo', 'autoNote'];
+      var aeExtraCols = ['linkedTo', 'autoNote'].concat(body.currency ? EXPENSE_FX_COLS : []);
       for (var aei = 0; aei < aeExtraCols.length; aei++) {
         var aeCol = aeHeadersNow.indexOf(aeExtraCols[aei]);
         if (aeCol >= 0) aeSheet.getRange(aeSheet.getLastRow(), aeCol + 1).setValue(body[aeExtraCols[aei]] || '');

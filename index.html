@@ -1580,6 +1580,8 @@
 #view-expenses .btn-sm { width: auto; padding: 5px 14px; font-size: 0.75rem; margin-top: 0; }
 #view-expenses .btn-danger { background: transparent; color: var(--ink-faint); border: 1px solid var(--border); }
 #view-expenses .btn-danger:hover { background: var(--red); color: #fff; border-color: var(--red); }
+.exp-amt-row { display: grid; grid-template-columns: 1fr 92px; gap: 8px; align-items: stretch; }
+.exp-amt-hint { font-size: 0.75rem; color: var(--ink-faint); margin-top: 6px; min-height: 1em; }
 #view-expenses .dual-amount { display: -webkit-grid; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; -webkit-align-items: end; align-items: end; }
 #view-expenses .curr-label { font-size: 0.66rem; font-weight: 400; text-transform: lowercase; letter-spacing: 0.02em; margin-bottom: 4px; font-family: 'DM Sans', sans-serif; }
 #view-expenses .usd-color { color: #326638; }
@@ -2936,7 +2938,7 @@
 
         <div class="form-group">
           <label>Date</label>
-          <input type="date" id="exp-f-date"/>
+          <input type="date" id="exp-f-date" onchange="expAmtHint('f')"/>
         </div>
 
         <div class="form-group">
@@ -2976,16 +2978,11 @@
 
         <div class="form-group">
           <label>Amount</label>
-          <div class="dual-amount">
-            <div>
-              <div class="curr-label usd-color">$ USD</div>
-              <input type="text" id="exp-f-amount-usd" placeholder="0.00" inputmode="decimal" oninput="syncAmount('usd')" onblur="formatUSDField('exp-f-amount-usd')" style="font-family:'DM Sans',sans-serif;font-weight:400;letter-spacing:0.03em;font-variant-numeric:tabular-nums;"/>
-            </div>
-            <div>
-              <div class="curr-label lbp-color">LBP</div>
-              <input type="text" id="exp-f-amount-lbp" placeholder="0" inputmode="numeric" oninput="syncAmount('lbp')" style="font-family:'DM Sans',sans-serif;font-weight:400;letter-spacing:0.03em;font-variant-numeric:tabular-nums;"/>
-            </div>
+          <div class="exp-amt-row">
+            <input type="text" id="exp-f-amount" placeholder="0" inputmode="decimal" oninput="expAmtHint('f')" onblur="expFmtAmtField('f')" style="font-family:'DM Sans',sans-serif;font-weight:400;letter-spacing:0.03em;font-variant-numeric:tabular-nums;"/>
+            <select id="exp-f-currency" onchange="expAmtHint('f')" title="paid in"><option value="USD">USD</option><option value="LBP">LBP</option><option value="EUR">EUR</option></select>
           </div>
+          <div class="exp-amt-hint" id="exp-f-amount-hint"></div>
         </div>
 
         <div class="form-group">
@@ -3212,7 +3209,7 @@
 
       <div class="form-group">
         <label>Date</label>
-        <input type="date" id="exp-edit-date"/>
+        <input type="date" id="exp-edit-date" onchange="expAmtHint('edit')"/>
       </div>
 
       <div class="form-group">
@@ -3252,16 +3249,11 @@
 
       <div class="form-group">
         <label>Amount</label>
-        <div class="dual-amount">
-          <div>
-            <div class="curr-label usd-color">$ USD</div>
-            <input type="text" id="exp-edit-amount-usd" inputmode="decimal" oninput="syncEditAmount('usd')" onblur="formatUSDField('exp-edit-amount-usd')" style="font-family:'DM Sans',sans-serif;font-weight:400;letter-spacing:0.03em;font-variant-numeric:tabular-nums;"/>
-          </div>
-          <div>
-            <div class="curr-label lbp-color">LBP</div>
-            <input type="text" id="exp-edit-amount-lbp" inputmode="numeric" oninput="syncEditAmount('lbp')" style="font-family:'DM Sans',sans-serif;font-weight:400;letter-spacing:0.03em;font-variant-numeric:tabular-nums;"/>
-          </div>
+        <div class="exp-amt-row">
+          <input type="text" id="exp-edit-amount" inputmode="decimal" oninput="expAmtHint('edit')" onblur="expFmtAmtField('edit')" style="font-family:'DM Sans',sans-serif;font-weight:400;letter-spacing:0.03em;font-variant-numeric:tabular-nums;"/>
+          <select id="exp-edit-currency" onchange="expAmtHint('edit')" title="paid in"><option value="USD">USD</option><option value="LBP">LBP</option><option value="EUR">EUR</option></select>
         </div>
+        <div class="exp-amt-hint" id="exp-edit-amount-hint"></div>
       </div>
 
       <div class="form-group">
@@ -4027,24 +4019,85 @@ function formatUSDField(id) {
   }
 }
 
-function syncAmount(from) {
-  var u = document.getElementById('exp-f-amount-usd');
-  var l = document.getElementById('exp-f-amount-lbp');
-  if (from === 'usd') {
-    // while typing: just parse raw value, don't reformat
-    var v = parseFloat(u.value.replace(/,/g, ''));
-    l.value = isNaN(v) ? '' : Math.round(v * rate).toLocaleString('en-US');
-  } else {
-    var rawL = l.value.replace(/,/g, '');
-    var v2   = parseFloat(rawL);
-    if (isNaN(v2)) { u.value = ''; return; }
-    var cursor = l.selectionStart;
-    var oldLen = l.value.length;
-    l.value = Math.round(v2).toLocaleString('en-US');
-    var diff = l.value.length - oldLen;
-    try { l.setSelectionRange(cursor + diff, cursor + diff); } catch(ex) {}
-    u.value = (v2 / rate).toFixed(2);
+/* ---- Expense currency ----
+   An expense is typed in the currency it was paid in (USD, LBP or EUR) and
+   stored in dollars: amountUSD = amountPaid × that day's rate. LBP uses the
+   app's USD → LBP rate (badge above the table, kept as rateAtEntry); EUR uses
+   the day's EUR → USD reference rate (ECB, via frankfurter.dev), kept as
+   eurRate on the row; if that can't be reached, the Balance page's EUR rate.
+   Columns currency / amountPaid / eurRate (backend v79). */
+var expEurCache = {};
+function expEurRate(date, cb) {
+  var d = String(date || todayISO()).slice(0, 10);
+  if (d > todayISO()) d = todayISO();
+  if (expEurCache[d]) { cb(expEurCache[d], true); return; }
+  var done = false;
+  function fallback() { if (done) return; done = true; cb(moneyRate(), false); }
+  var t = setTimeout(fallback, 6000);
+  try {
+    fetch('https://api.frankfurter.dev/v1/' + d + '?base=EUR&symbols=USD').then(function (r) { return r.json(); }).then(function (j) {
+      var v = j && j.rates && parseFloat(j.rates.USD);
+      if (done) return; clearTimeout(t);
+      if (v > 0) { done = true; expEurCache[d] = v; cb(v, true); } else fallback();
+    }).catch(function () { clearTimeout(t); fallback(); });
+  } catch (ex) { clearTimeout(t); fallback(); }
+}
+function expAmtNum(v) { return parseFloat(String(v || '').replace(/,/g, '')); }
+// dollars for an amount paid in `cur` (eur = EUR → USD rate)
+function expToUSD(amt, cur, eur) {
+  if (cur === 'LBP') return amt / rate;
+  if (cur === 'EUR') return amt * (eur || moneyRate());
+  return amt;
+}
+function expFmtPaid(amt, cur) {
+  if (cur === 'LBP') return fmtLBP(amt) + ' LBP';
+  if (cur === 'EUR') return '€' + fmtUSD(amt);
+  return '$' + fmtUSD(amt);
+}
+function expPaidCur(e) { var c = String(e && e.currency || '').toUpperCase(); return c === 'LBP' || c === 'EUR' ? c : 'USD'; }
+function expPaidAmt(e) { var a = parseFloat(e && e.amountPaid); return a > 0 ? a : getUSD(e); }
+var expHintSeq = { f: 0, edit: 0 };
+var expEurFor = { f: null, edit: null };   // { date, rate } last EUR rate shown in each form
+function expAmtHint(w) {
+  var amt = expAmtNum(document.getElementById('exp-' + w + '-amount').value);
+  var cur = document.getElementById('exp-' + w + '-currency').value;
+  var date = document.getElementById('exp-' + w + '-date').value || todayISO();
+  var el = document.getElementById('exp-' + w + '-amount-hint');
+  var seq = ++expHintSeq[w];
+  if (cur === 'USD') { el.textContent = ''; return; }
+  if (cur === 'LBP') {
+    el.textContent = (amt > 0 ? '= $' + fmtUSD(amt / rate) + ' · ' : '') + '1 USD = ' + fmtLBP(rate) + ' LBP';
+    return;
   }
+  el.textContent = 'getting the euro rate of ' + fmtDate(date) + '…';
+  expEurRate(date, function (r, live) {
+    if (seq !== expHintSeq[w]) return;
+    expEurFor[w] = { date: date, rate: r };
+    el.textContent = (amt > 0 ? '= $' + fmtUSD(amt * r) + ' · ' : '') + '1 EUR = ' + r.toFixed(4) + ' USD' + (live ? ' (rate of ' + fmtDate(date) + ')' : ' (couldn’t get the day’s rate: Balance rate used)');
+  });
+}
+function expFmtAmtField(w) {
+  var el = document.getElementById('exp-' + w + '-amount');
+  var v = expAmtNum(el.value), cur = document.getElementById('exp-' + w + '-currency').value;
+  if (isNaN(v) || v < 0) return;
+  el.value = cur === 'LBP' ? Math.round(v).toLocaleString('en-US') : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+// The amount fields of a form → { amountUSD, amountLBP, rateAtEntry,
+// currency, amountPaid, eurRate } (async: EUR waits for the day's rate).
+function expAmountFields(w, cb) {
+  var amt = expAmtNum(document.getElementById('exp-' + w + '-amount').value);
+  var cur = document.getElementById('exp-' + w + '-currency').value;
+  var date = document.getElementById('exp-' + w + '-date').value || todayISO();
+  if (isNaN(amt) || amt <= 0) { cb(null); return; }
+  function out(eur) {
+    var usd = expToUSD(amt, cur, eur);
+    cb({ amountUSD: parseFloat(usd.toFixed(2)), amountLBP: cur === 'LBP' ? Math.round(amt) : Math.round(usd * rate), rateAtEntry: rate,
+         currency: cur, amountPaid: cur === 'LBP' ? Math.round(amt) : parseFloat(amt.toFixed(2)), eurRate: cur === 'EUR' ? eur : '' });
+  }
+  if (cur !== 'EUR') { out(null); return; }
+  var f = expEurFor[w];
+  if (f && f.date === date) { out(f.rate); return; }
+  expEurRate(date, function (r) { out(r); });
 }
 
 // ── RECEIPT ───────────────────────────────────────
@@ -4167,15 +4220,21 @@ function copyExpense(id) {
   var e = expenses.filter(function (x) { return String(x.id) === String(id); })[0];
   if (!e || copyExpense.busy) return;
   copyExpense.busy = true;
-  var usd = parseFloat(e.amountUSD) || 0, r = parseFloat(rate) || parseFloat(e.rateAtEntry) || 0;
+  var r = parseFloat(rate) || parseFloat(e.rateAtEntry) || 0;
+  var pc = expPaidCur(e), pa = expPaidAmt(e);
+  if (pc === 'EUR' && !copyExpense.eur) { expEurRate(todayISO(), function (er) { copyExpense.eur = er; copyExpense.busy = false; copyExpense(id); }); return; }
+  var eur = pc === 'EUR' ? copyExpense.eur : null; copyExpense.eur = null;
+  // same amount in the same currency, at today's rate
+  var usd = pc === 'LBP' ? pa / r : (pc === 'EUR' ? pa * eur : (parseFloat(e.amountUSD) || 0));
   setSyncStatus('saving', 'saving…');
   apiPost({
     action: 'addExpense',
     date: todayISO(), buyer: e.buyer || '', name: e.name || '', vendor: e.vendor || '', notes: e.notes || '',
     category: e.category || '',
     amountUSD: parseFloat(usd.toFixed(2)),
-    amountLBP: Math.round(usd * r),
+    amountLBP: pc === 'LBP' ? Math.round(pa) : Math.round(usd * r),
     rateAtEntry: r,
+    currency: pc, amountPaid: pc === 'USD' ? parseFloat(usd.toFixed(2)) : pa, eurRate: eur || '',
     receiptData: '', receiptName: '', receiptType: '',
     linkedTo: '', autoNote: ''
   }, function (err, res) {
@@ -4280,7 +4339,7 @@ function addExpense() {
   var date   = document.getElementById('exp-f-date').value;
   var buyer  = document.getElementById('exp-f-buyer').value;
   var name   = document.getElementById('exp-f-name').value.trim();
-  var usdVal = parseFloat(document.getElementById('exp-f-amount-usd').value.replace(/,/g, ''));
+  var usdVal = expAmtNum(document.getElementById('exp-f-amount').value);   // amount as paid (any currency)
   var vendor = document.getElementById('exp-f-vendor').value.trim();
   var notes  = document.getElementById('exp-f-notes').value.trim();
 
@@ -4296,11 +4355,13 @@ function addExpense() {
     ? document.getElementById('exp-f-linked-entry').value
     : '';
 
-  var sig = JSON.stringify([date, buyer, name, usdVal, vendor, notes, selectedCat, linkedTo, pendingFile ? pendingFile.name : '']);
+  var sig = JSON.stringify([date, buyer, name, usdVal, document.getElementById('exp-f-currency').value, vendor, notes, selectedCat, linkedTo, pendingFile ? pendingFile.name : '']);
   if (!expAddReq || expAddReq.sig !== sig) expAddReq = { sig: sig, id: uid() };
   var reqId = expAddReq.id;
 
+  var amtF = null;
   function doSave(receiptData, receiptName, receiptType) {
+    if (!amtF) { expAmountFields('f', function (a) { amtF = a; doSave(receiptData, receiptName, receiptType); }); return; }
     if (pendingFile) {
       document.getElementById('exp-upload-progress').style.display = 'block';
       document.getElementById('exp-upload-progress-bar').style.width = '90%';
@@ -4309,9 +4370,12 @@ function addExpense() {
       action: 'addExpense',
       date: date, buyer: buyer, name: name, vendor: vendor, notes: notes,
       category:    selectedCat,
-      amountUSD:   parseFloat(usdVal.toFixed(2)),
-      amountLBP:   Math.round(usdVal * rate),
-      rateAtEntry: rate,
+      amountUSD:   amtF.amountUSD,
+      amountLBP:   amtF.amountLBP,
+      rateAtEntry: amtF.rateAtEntry,
+      currency:    amtF.currency,
+      amountPaid:  amtF.amountPaid,
+      eurRate:     amtF.eurRate,
       receiptData: receiptData,
       receiptName: receiptName,
       receiptType: receiptType,
@@ -4327,10 +4391,10 @@ function addExpense() {
         toast('error saving. check your connection.');
         return;
       }
-      ['exp-f-name','exp-f-amount-usd','exp-f-vendor','exp-f-notes'].forEach(function(id) {
+      ['exp-f-name','exp-f-amount','exp-f-vendor','exp-f-notes'].forEach(function(id) {
         document.getElementById(id).value = '';
       });
-      document.getElementById('exp-f-amount-lbp').value = '';
+      document.getElementById('exp-f-amount-hint').textContent = '';
       document.getElementById('exp-f-buyer').value = '';
       expAddReq = null;
       var newId = res.id;
@@ -4550,7 +4614,7 @@ function renderExpTable() {
         + expCellEd('<span class="badge ' + cat.badge + '">' + cat.label + '</span>', { id: id, field: 'category', input: 'select', options: Object.keys(CATS).map(function(k){return k+':'+CATS[k].label;}).join(',') })
         + expCellEd('<strong>' + escHtml(e.name) + '</strong>' + (e.notes ? '<div class="desc-cell">' + escHtml(e.notes) + '</div>' : ''), { id: id, field: 'name',     input: 'text',   cls: 'item-cell' })
         + expCellEd(escHtml(e.vendor || ''),          { id: id, field: 'vendor',   input: 'text',   cls: 'desc-cell' })
-        + expCellEd('<div class="usd">$' + fmtUSD(usd) + '</div><div class="lbp">' + fmtLBP(lbp) + ' LBP</div>', { id: id, field: 'amountUSD', input: 'number',  cls: 'amount-cell dual-cell' })
+        + expCellEd('<div class="usd">$' + fmtUSD(usd) + '</div>' + (expPaidCur(e) !== 'USD' ? '<div class="lbp">' + escHtml(expFmtPaid(expPaidAmt(e), expPaidCur(e))) + '</div>' : ''), { id: id, field: 'amountUSD', input: 'number',  cls: 'amount-cell dual-cell' })
         + '<td style="text-align:center">' + receipt + '</td>'
         + '<td class="paidback-cell">' + expPaidBackHtml(e) + '</td>'
         + '<td><div class="row-actions"><button class="btn-edit" onclick="openEditModal(\'' + id + '\')">edit</button><button class="btn-edit" title="Copy this expense with today\'s date (without the receipt)" onclick="copyExpense(\'' + id + '\')">copy</button><button class="btn btn-sm btn-danger" onclick="deleteExpense(\'' + id + '\')">✕</button></div></td>'
@@ -4596,11 +4660,11 @@ function sortBy(key) {
 function exportCSV() {
   var filtered = getFiltered();
   if (!filtered.length) { toast('nothing to export.'); return; }
-  var rows = [['Date','Paid by','Category','Item','Paid to','USD','LBP','Rate at Entry','Notes','Receipt URL','Paid back']];
+  var rows = [['Date','Paid by','Category','Item','Paid to','USD','Paid','Currency','LBP','Rate at Entry','EUR rate','Notes','Receipt URL','Paid back']];
   filtered.forEach(function(e) {
     var usd = getUSD(e), lbp = parseFloat(e.amountLBP) || Math.round(usd * rate);
     rows.push([expFmtDate(e.date), e.buyer||'', e.category, e.name, e.vendor||'',
-               usd.toFixed(2), lbp, e.rateAtEntry||rate, e.notes||'', e.receiptUrl||'', e.paidBack ? expFmtDate(e.paidBack) : '']);
+               usd.toFixed(2), expPaidAmt(e), expPaidCur(e), lbp, e.rateAtEntry||rate, e.eurRate||'', e.notes||'', e.receiptUrl||'', e.paidBack ? expFmtDate(e.paidBack) : '']);
   });
   var csv = rows.map(function(r) {
     return r.map(function(v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }).join(',');
@@ -4636,8 +4700,12 @@ function openEditModal(id) {
   document.getElementById('exp-edit-name').value   = e.name   || '';
   document.getElementById('exp-edit-vendor').value = e.vendor || '';
   document.getElementById('exp-edit-notes').value  = e.notes  || '';
-  document.getElementById('exp-edit-amount-usd').value = getUSD(e).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  document.getElementById('exp-edit-amount-lbp').value = fmtLBP(parseFloat(e.amountLBP) || Math.round(getUSD(e) * rate));
+  var eCur = expPaidCur(e), eAmt = expPaidAmt(e);
+  document.getElementById('exp-edit-currency').value = eCur;
+  document.getElementById('exp-edit-amount').value = eCur === 'LBP' ? fmtLBP(eAmt) : eAmt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // keep the stored EUR rate unless the date or amount is changed
+  expEurFor.edit = eCur === 'EUR' && parseFloat(e.eurRate) > 0 ? { date: expFmtDate(e.date), rate: parseFloat(e.eurRate) } : null;
+  document.getElementById('exp-edit-amount-hint').textContent = eCur === 'LBP' ? '= $' + fmtUSD(getUSD(e)) + ' · 1 USD = ' + fmtLBP(parseFloat(e.rateAtEntry) || rate) + ' LBP' : (eCur === 'EUR' ? '= $' + fmtUSD(getUSD(e)) + (parseFloat(e.eurRate) > 0 ? ' · 1 EUR = ' + parseFloat(e.eurRate).toFixed(4) + ' USD' : '') : '');
 
   // category pills
   var pills = document.querySelectorAll('#exp-edit-cat-pills .edit-pill');
@@ -4704,24 +4772,6 @@ function initEditPills() {
   };
 }
 
-function syncEditAmount(from) {
-  var u = document.getElementById('exp-edit-amount-usd');
-  var l = document.getElementById('exp-edit-amount-lbp');
-  if (from === 'usd') {
-    var v = parseFloat(u.value.replace(/,/g, ''));
-    l.value = isNaN(v) ? '' : Math.round(v * rate).toLocaleString('en-US');
-  } else {
-    var rawL = l.value.replace(/,/g, '');
-    var v2   = parseFloat(rawL);
-    if (isNaN(v2)) { u.value = ''; return; }
-    var cursor = l.selectionStart;
-    var oldLen = l.value.length;
-    l.value = Math.round(v2).toLocaleString('en-US');
-    var diff = l.value.length - oldLen;
-    try { l.setSelectionRange(cursor + diff, cursor + diff); } catch(ex) {}
-    u.value = (v2 / rate).toFixed(2);
-  }
-}
 
 function handleEditFileSelect(input) {
   if (input.files && input.files[0]) setEditFile(input.files[0]);
@@ -4817,7 +4867,7 @@ function saveEdit() {
   var date   = document.getElementById('exp-edit-date').value;
   var buyer  = document.getElementById('exp-edit-buyer').value;
   var name   = document.getElementById('exp-edit-name').value.trim();
-  var usdVal = parseFloat(document.getElementById('exp-edit-amount-usd').value.replace(/,/g, ''));
+  var usdVal = expAmtNum(document.getElementById('exp-edit-amount').value);   // amount as paid (any currency)
   var vendor = document.getElementById('exp-edit-vendor').value.trim();
   var notes  = document.getElementById('exp-edit-notes').value.trim();
 
@@ -4844,7 +4894,9 @@ function saveEdit() {
   var oldRecord  = expenses.filter(function(x) { return String(x.id) === String(savedId); })[0];
   var oldLinkedTo = oldRecord ? (oldRecord.linkedTo || '') : '';
 
+  var amtE = null;
   function doUpdate(receiptData, receiptName, receiptType) {
+    if (!amtE) { expAmountFields('edit', function (a) { amtE = a; doUpdate(receiptData, receiptName, receiptType); }); return; }
     apiPost({
       action:      'updateExpense',
       id:          savedId,
@@ -4854,9 +4906,12 @@ function saveEdit() {
       name:        name,
       vendor:      vendor,
       notes:       notes,
-      amountUSD:   parseFloat(usdVal.toFixed(2)),
-      amountLBP:   Math.round(usdVal * rate),
-      rateAtEntry: rate,
+      amountUSD:   amtE.amountUSD,
+      amountLBP:   amtE.amountLBP,
+      rateAtEntry: amtE.rateAtEntry,
+      currency:    amtE.currency,
+      amountPaid:  amtE.amountPaid,
+      eurRate:     amtE.eurRate,
       receiptData:    receiptData,
       receiptName:    receiptName,
       receiptType:    receiptType,
@@ -5030,12 +5085,16 @@ function startExpInline(td) {
     var usd = getUSD(e);
     var patch = { action:'updateExpense', id:id, date:expFmtDate(e.date), buyer:e.buyer||'', category:e.category||'other', name:e.name||'', vendor:e.vendor||'', notes:e.notes||'', amountUSD:parseFloat(usd.toFixed(2)), amountLBP:parseFloat(e.amountLBP)||Math.round(usd*rate), rateAtEntry:e.rateAtEntry||rate, receiptData:null, receiptName:null, receiptType:null, clearReceipt:false };
     if (field === 'amountUSD') {
+      // the cell edits the amount as paid, in its own currency, at the row's own rate
       var v2 = parseFloat(val); if (isNaN(v2)||v2<=0) { renderExpTable(); return; }
-      patch.amountUSD = parseFloat(v2.toFixed(2)); patch.amountLBP = Math.round(v2*rate); patch.rateAtEntry = rate;
+      var pc = expPaidCur(e), lr = parseFloat(e.rateAtEntry) || rate;
+      var u2 = pc === 'LBP' ? v2 / lr : (pc === 'EUR' ? v2 * (parseFloat(e.eurRate) || moneyRate()) : v2);
+      patch.amountUSD = parseFloat(u2.toFixed(2)); patch.amountLBP = pc === 'LBP' ? Math.round(v2) : Math.round(u2*lr); patch.rateAtEntry = lr;
+      patch.currency = pc; patch.amountPaid = pc === 'LBP' ? Math.round(v2) : parseFloat(v2.toFixed(2)); patch.eurRate = pc === 'EUR' ? (parseFloat(e.eurRate) || moneyRate()) : '';
     } else if (field === 'date') {
       if (!val) { renderExpTable(); return; } patch.date = val;
     } else { patch[field] = val; }
-    if (field === 'amountUSD') { e.amountUSD = patch.amountUSD; e.amountLBP = patch.amountLBP; } else { e[field] = val; }
+    if (field === 'amountUSD') { e.amountUSD = patch.amountUSD; e.amountLBP = patch.amountLBP; e.currency = patch.currency; e.amountPaid = patch.amountPaid; e.eurRate = patch.eurRate; } else { e[field] = val; }
     renderExpTable();
     setSyncStatus('saving', 'saving…');
     apiPost(patch, function(err, res) {
