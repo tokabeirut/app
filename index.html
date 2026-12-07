@@ -6507,7 +6507,7 @@ function rowHtml(b) {
       + '<button class="del-btn" title="Delete" onclick="deleteBatch(\'' + u + '\')">&times;</button>';
   return '<tr data-uid="' + esc(b.uid) + '">'
     + cellEd(jarMark(b) + esc(b.id), { type: 'batch', uid: b.uid, field: 'id', input: 'text', cls: 'id-cell' })
-    + cellEd(((batchTotalL(b) || parseFloat(b.splitLitres) || 0) > 0 ? fmtQty(batchTotalL(b) || parseFloat(b.splitLitres), 'L') : '\u2014') + topupNoteHtml(b) + batchBranchNoteHtml(b), { type: 'batch', uid: b.uid, field: 'totalVolume', input: 'number', cls: 'num' })
+    + cellEd(((batchTotalL(b) || parseFloat(b.splitLitres) || 0) > 0 ? fmtQty(batchTotalL(b) || parseFloat(b.splitLitres), 'L') : '\u2014') + batchBranchNoteHtml(b), { type: 'batch', uid: b.uid, field: 'totalVolume', input: 'number', cls: 'num' })
     + cellEd(fmtDate(b.date), { type: 'batch', uid: b.uid, field: 'date', input: 'date' })
     + cellEd(vesselHtml(b.vessel), { type: 'batch', uid: b.uid, field: 'vessel', input: 'select', options: VESSEL_OPTS })
     // Sugar and tea: "type • amount" in one cell; a click edits the amount,
@@ -6694,6 +6694,7 @@ function batchRemainingL(b) {
 function batchBranchNoteHtml(b) {
   if ((!batchBranches(b).length && !(batchScobyOutL(b) > 0) && !(batchInfusionOutL(b) > 0) && !(batchTopupL(b) > 0)) || !((batchTotalL(b) || parseFloat(b.splitLitres) || 0) > 0)) return '';
   var left = Math.round(batchRemainingL(b) * 100) / 100;
+  if (left === Math.round((batchTotalL(b) || parseFloat(b.splitLitres) || 0) * 100) / 100) return '';   // back at its volume (e.g. a topped-up CB tank): no line
   if (left === 0) return '';   // nothing left: no line (the batch gets archived); below 0 shows e.g. "→ -2 L"
   return '<div class="f1-branch-note f1-left">' + esc('\u2192 ' + (left < 0 ? '-' + fmtNum(-left) : fmtNum(left)) + ' L') + '</div>';
 }
@@ -15098,7 +15099,7 @@ function topupRecalc() {
   var L = parseFloat(val('tu-l'));
   if (!(L > 0)) { el.innerHTML = ''; return; }
   var c = topupCalc(L);
-  el.innerHTML = 'For ' + rn(esc(fmtNum(L))) + ' L: ' + rn(esc(fmtNum(Math.round(c.tea)))) + ' g tea and ' + rn(esc(String(Math.round(c.sugar / 100) / 10))) + ' kg sugar in '
+  el.innerHTML = 'For ' + rn(esc(fmtNum(L))) + ' L: ' + rn(esc(fmtNum(Math.round(c.tea)))) + ' g tea and ' + rn(esc(String(Math.round(c.sugar / 10) / 100))) + ' kg sugar in '
     + rn(esc(fmtNum(Math.round(c.hot * 10) / 10))) + ' L hot water, then ' + rn(esc(fmtNum(Math.round(c.cold * 10) / 10))) + ' L cold water. Add it once it\u2019s cooled to 26 \u00b0C.';
 }
 function saveTopupList(b, list, done) {
@@ -15116,7 +15117,7 @@ function saveTopup() {
   var L = parseFloat(val('tu-l')), d = val('tu-date') || todayISO();
   if (!(L > 0)) { alert('Enter how many litres of sweet tea you added.'); return; }
   var c = topupCalc(L);
-  var list = (Array.isArray(b.topups) ? b.topups : []).concat([{ id: uid(), date: d, l: L, teaG: Math.round(c.tea), sugarKg: Math.round(c.sugar / 100) / 10, notes: val('tu-notes').trim() }]);
+  var list = (Array.isArray(b.topups) ? b.topups : []).concat([{ id: uid(), date: d, l: L, teaG: Math.round(c.tea), sugarKg: Math.round(c.sugar / 10) / 100, notes: val('tu-notes').trim() }]);
   var btn = document.getElementById('tu-save'); if (btn) { btn.disabled = true; btn.textContent = 'saving\u2026'; }
   saveTopupList(b, list, function (ok) { if (ok) closeTopup(); else if (btn) { btn.disabled = false; btn.textContent = 'Save top-up'; } });
 }
