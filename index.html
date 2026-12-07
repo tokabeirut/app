@@ -545,6 +545,11 @@
   .fridge-item { -webkit-align-items: flex-start; align-items: flex-start; }
   .fridge-item .task-check { margin-top: 1px; }
   .fridge-item.done { opacity: 0.6; }
+  .f2-days { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; gap: 8px; margin-top: 4px; font-size: 0.75rem; color: var(--ink-faint); }
+  .f2-blocks { display: -webkit-inline-flex; display: inline-flex; gap: 3px; }
+  .f2-blocks i { display: block; width: 14px; height: 6px; border-radius: 2px; background: var(--border); }
+  .f2-blocks i.on { background: var(--terra); }
+  .f2-blocks.late i.on, .task-item.due .f2-blocks i.on { background: var(--red); }
   .fridge-item.done .task-when { color: var(--ink-faint); }
   .fridge-item.done .task-what { text-decoration: line-through; }
   /* Overview page */
@@ -14346,7 +14351,6 @@ function todayFridge() {
   for (var i = 0; i < active.length; i++) {
     var bo = active[i];
     var elapsed = daysBetween(bo.bottlingDate, todayISO()); if (elapsed == null || elapsed < 0) elapsed = 0;
-    var day = elapsed + 1;                                   // bottling day counts as day 1, for the "day X of Y" label below
     // Same fix as the strain schedule above: count against `elapsed` (full
     // days actually passed), not `day` (which double-counted the start day).
     var toFridge = getF2Days() - elapsed, dueF = (toFridge <= 1), whenTxt;
@@ -14356,10 +14360,16 @@ function todayFridge() {
     else                     whenTxt = ((-toFridge) === 1 ? '1 day overdue' : (-toFridge) + ' days overdue');
     var label = bo.bottleId || bo.relF1Id || 'bottle';
     var flav = (bo.flavors && String(bo.flavors).trim() !== '') ? (' \u00b7 ' + esc(bo.flavors)) : '';
+    // Days done (finished days at room temperature): 0 on bottling day, N
+    // when it's due; it keeps counting when late (5 of 4). One block per day,
+    // filled when that day is done.
+    var nDays = getF2Days(), blocks = '';
+    for (var k = 0; k < nDays; k++) blocks += '<i' + (k < elapsed ? ' class="on"' : '') + '></i>';
     h += '<li class="task-item fridge-item' + (dueF ? ' due' : '') + '">'
        + '<input type="checkbox" class="task-check" onchange="markFridged(\'' + esc(bo.uid) + '\')" title="Put in the fridge" />'
        + '<span class="task-when">' + whenTxt + '</span>'
-       + '<span class="task-what"><span class="task-id">' + esc(label) + '</span> &mdash; day ' + day + ' of ' + getF2Days() + flav + '</span></li>';
+       + '<span class="task-what"><span class="task-id">' + esc(label) + '</span>' + flav
+       + '<span class="f2-days"><span class="f2-blocks' + (elapsed > nDays ? ' late' : '') + '">' + blocks + '</span>' + elapsed + ' of ' + nDays + ' days done' + (toFridge === 0 ? ' \u00b7 fridge today' : '') + '</span></span></li>';
   }
   return h + '</ul></div>';
 }
