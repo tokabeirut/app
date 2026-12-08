@@ -445,6 +445,13 @@
      their "parent" row (the log sorts by stage), so the distinction lives
      on the row itself rather than in its border/spacing. */
   .biv-table tr.biv-auto-row td { font-size: 0.86em; font-style: italic; color: var(--ink-faint); }
+  /* Movement log notes: use the free room up to about 1 cm before the ×, and a
+     little more line spacing when a note runs onto a second line. */
+  .biv-table td.notes-cell { padding-right: 1cm; }
+  .biv-table td.notes-cell .clip-inner { max-width: 520px; line-height: 1.55; }
+  /* a line taken from two batches ("A ×6 + B ×6 · oldest first") wraps instead of
+     widening the flavour column for the whole log */
+  .biv-table .biv-batch-ref { white-space: normal; max-width: 240px; }
   .biv-table tr.biv-has-sub td { border-bottom: none; padding-bottom: 2px; }
   .biv-table tr.biv-sub-row td { padding-top: 0; padding-bottom: 12px; font-size: 0.74rem; font-style: italic; color: var(--ink-faint); }
   .biv-auto-tag { display: inline-block; font-style: normal; font-family: 'DM Sans', sans-serif; font-size: 0.68rem; text-transform: lowercase; letter-spacing: 0.02em; color: var(--ink-faint); border: 1px solid var(--border); border-radius: 20px; padding: 1px 7px; margin-right: 7px; vertical-align: middle; }
