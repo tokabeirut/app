@@ -448,6 +448,11 @@
   /* Movement log notes: use the free room up to about 1 cm before the ×, and a
      little more line spacing when a note runs onto a second line. */
   .biv-table td.notes-cell { padding-right: 1cm; }
+  @media (min-width: 1100px) {
+    .biv-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 440px); gap: 48px; align-items: start; }
+    .biv-top > div > .an-section:first-child { margin-top: 0; padding-top: 0; }
+    .biv-top-side .biv-form { max-width: none; }
+  }
   .biv-table td.notes-cell .clip-inner { max-width: 520px; line-height: 1.55; }
   /* a line taken from two batches ("A ×6 + B ×6 · oldest first") wraps instead of
      widening the flavour column for the whole log */
@@ -12636,7 +12641,9 @@ function renderBottleInventory() {
   var body = document.getElementById('biv-body');
   if (!body) return;
   bivBottlings();   // fills bivFifoAlloc for the "oldest first" batch under each row
-  body.innerHTML = '<div class="veloz-alert-slot">' + velozLowAlertHtml() + '</div>' + bivKpisHtml() + shopStockLineHtml() + bivAddFormsHtml()
+  // Wide screens: the stock table on the left, "Log a bottle movement" next to it.
+  body.innerHTML = '<div class="veloz-alert-slot">' + velozLowAlertHtml() + '</div>'
+    + '<div class="biv-top"><div class="biv-top-main">' + bivKpisHtml() + shopStockLineHtml() + '</div><div class="biv-top-side">' + bivAddFormsHtml() + '</div></div>'
     + searchBoxHtml('biv-search', bivQuery, 'setBivQuery', 'search movements: batch, customer, invoice, notes…')
     + '<div id="biv-log">' + bivLogTableHtml() + '</div>';   // label count moved to Supply inventory
   try { bivMoveChanged(); } catch (e) {}   // show the fields of the default movement (consumed)
