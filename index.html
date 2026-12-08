@@ -11657,6 +11657,7 @@ function bivBottlings() {
     var bo = g.ids && g.ids.length ? bivBottleForIds(g.ids) : null;
     g.ready = !bo || !!bo.fridgeDate;
     g.uid = bo ? bo.uid : '';
+    g.archived = !!(bo && bo.archived);   // its bottling is archived on the Bottling page
     Object.keys(g.made).forEach(function (sz) {
       g.at.atelier[sz] = Math.max(0, g.at.atelier[sz] || 0); g.at.veloz[sz] = Math.max(0, g.at.veloz[sz] || 0);
       g.left[sz] = g.at.atelier[sz] + g.at.veloz[sz];
@@ -11697,7 +11698,7 @@ function bivBatchOptionsHtml(selBottling, selFlavour, selSize, sellOnly, onlySiz
   // line always finds its own batch again.
   var curL = cur.toLowerCase(), matched = false;
   function isCur(v) { if (!matched && v.toLowerCase() === curL) { matched = true; return true; } return false; }
-  var h = '', hTrial = '', flavours = bivActiveFlavours().slice();
+  var h = '', hTrial = '', hArc = '', flavours = bivActiveFlavours().slice();
   var gl = bivBottlings().slice();
   // Consumed: newest batch first, split into the flavours we sell and trials.
   if (!sellOnly) gl.sort(function (a, b) { return String(a.date || '') < String(b.date || '') ? 1 : String(a.date || '') > String(b.date || '') ? -1 : 0; });
@@ -11718,7 +11719,7 @@ function bivBatchOptionsHtml(selBottling, selFlavour, selSize, sellOnly, onlySiz
         // filled by hand has no id, so that one keeps flavour, size and date.
         var lab = g.ids.length ? bivBottlingName(g) : bivBottlingName(g) + ' · ' + productName(g.flavour) + ' ' + bivSizeShort(sz) + ' · ' + fmtDate(g.date);
         var o = '<option value="' + esc(v) + '"' + (isCur(v) ? ' selected' : '') + '>' + esc(lab + ' · ' + (left > 0 ? fmtNum(left) + ' left' : 'none left')) + '</option>';
-        if (isSellFlavour(g.flavour)) h += o; else hTrial += o;
+        if (g.archived) hArc += o; else if (isSellFlavour(g.flavour)) h += o; else hTrial += o;
         return;
       }
       h += '<option value="' + esc(v) + '"' + (isCur(v) ? ' selected' : '') + '>' + esc(bivBottlingName(g) + (showFl ? ' · ' + productName(g.flavour) : '') + (g.ids.length ? '' : ' ' + bivSizeShort(sz)) + ' · ' + fmtDate(g.date) + ' · ' + (left > 0 ? fmtNum(left) + ' left' : 'none left')) + '</option>';
@@ -11757,7 +11758,8 @@ function bivBatchOptionsHtml(selBottling, selFlavour, selSize, sellOnly, onlySiz
   var sellName = SELL_FLAVOURS.length === 1 ? productName(SELL_FLAVOURS[0]) + ' batches' : 'batches';
   return keep + '<optgroup label="any batch (oldest first)">' + any + '</optgroup>'
     + (h ? '<optgroup label="' + esc(sellName) + '">' + h + '</optgroup>' : '')
-    + (hTrial ? '<optgroup label="trials">' + hTrial + '</optgroup>' : '');
+    + (hTrial ? '<optgroup label="trials">' + hTrial + '</optgroup>' : '')
+    + (hArc ? '<optgroup label="archived batches">' + hArc + '</optgroup>' : '');
 }
 /* Consumed bottles always name size + flavour; the batch is optional and
    only offers batches of that same size and flavour with bottles left
@@ -11767,7 +11769,7 @@ function bivSameFlavour(a, b) { return String(a || '').trim().toLowerCase() === 
 // loc ('atelier' / 'veloz'): count only the bottles of a batch at that place.
 function bivBatchPickOptions(fl, sz, cur, loc) {
   var szL = String(sz || '').toLowerCase();
-  var h = '<option value=""' + (cur ? '' : ' selected') + '>oldest first (automatic)</option>', found = !cur;
+  var h = '<option value=""' + (cur ? '' : ' selected') + '>oldest first (automatic)</option>', found = !cur, hAct = '', hArc = '';
   bivBottlings().slice().sort(function (a, b) { return String(a.date || '') < String(b.date || '') ? -1 : String(a.date || '') > String(b.date || '') ? 1 : 0; })
     .forEach(function (g) {
       if (!bivSameFlavour(g.flavour, fl)) return;
@@ -11776,8 +11778,12 @@ function bivBatchPickOptions(fl, sz, cur, loc) {
       var left = (loc && g.at ? g.at[loc][mk] : g.left[mk]) || 0, isCur = cur && g.key === cur;
       if (left <= 0 && !isCur) return;
       if (isCur) found = true;
-      h += '<option value="' + esc(g.key) + '"' + (isCur ? ' selected' : '') + '>' + esc(bivBottlingName(g) + ' \u00b7 ' + fmtDate(g.date) + ' \u00b7 ' + (left > 0 ? fmtNum(left) + ' left' : 'none left')) + '</option>';
+      var o = '<option value="' + esc(g.key) + '"' + (isCur ? ' selected' : '') + '>' + esc(bivBottlingName(g) + ' \u00b7 ' + fmtDate(g.date) + ' \u00b7 ' + (left > 0 ? fmtNum(left) + ' left' : 'none left')) + '</option>';
+      if (g.archived) hArc += o; else hAct += o;
     });
+  // Active batches first, archived ones (bottling archived) in their own group.
+  if (hAct) h += hArc ? '<optgroup label="active batches">' + hAct + '</optgroup>' : hAct;
+  if (hArc) h += '<optgroup label="archived batches">' + hArc + '</optgroup>';
   if (!found) h += '<option value="' + esc(cur) + '" selected>' + esc(bivBottlingRefName(cur)) + '</option>';
   return h;
 }
