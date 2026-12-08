@@ -14372,7 +14372,6 @@ function todayStrainInf() {
   for (var i = 0; i < active.length; i++) {
     var inf = active[i];
     var elapsed = daysBetween(inf.startDate, todayISO()); if (elapsed == null || elapsed < 0) elapsed = 0;
-    var day = elapsed + 1;                                   // start day counts as day 1, for the "day X of Y" label below
     // Strain once `elapsed` full days have passed since the start date — e.g.
     // started yesterday: 1 day has passed today, 2 will have passed
     // tomorrow, 3 the day after — so with a 3-day schedule that's when to
@@ -14385,9 +14384,14 @@ function todayStrainInf() {
     var label = inf.id || inf.vessel || 'infusion';
     var spicesTxt = infusionSpicesText(inf);
     var flav = (spicesTxt && spicesTxt !== '—') ? (' · ' + esc(spicesTxt)) : '';
+    // Like "Put bottles in the fridge": days done (0 on the start day, keeps
+    // counting when late) and one block per day, filled when it's done.
+    var nDays = getInfDays(), blocks = '';
+    for (var k = 0; k < nDays; k++) blocks += '<i' + (k < elapsed ? ' class="on"' : '') + '></i>';
     h += '<li class="task-item fridge-item' + (dueS ? ' due' : '') + '">'
        + '<span class="task-when">' + whenTxt + '</span>'
-       + '<span class="task-what"><span class="task-id">' + esc(label) + '</span> &mdash; day ' + day + ' of ' + getInfDays() + flav + '</span></li>';
+       + '<span class="task-what"><span class="task-id">' + esc(label) + '</span>' + flav
+       + '<span class="f2-days"><span class="f2-blocks' + (elapsed > nDays ? ' late' : '') + '">' + blocks + '</span>' + elapsed + ' of ' + nDays + ' days done' + (toStrain === 0 ? ' \u00b7 strain today' : '') + '</span></span></li>';
   }
   return h + '</ul></div>';
 }
