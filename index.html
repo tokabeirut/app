@@ -183,9 +183,9 @@
   /* -- TABLE -- */
   .table-wrap { padding: 0 48px 48px; }
   .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); background: var(--surface); }
-  table { border-collapse: collapse; width: 100%; font-size: 0.84rem; }
-  thead th { background: var(--surface2); text-align: left; padding: 14px 14px; font-family: 'DM Sans', sans-serif; font-weight: 500; font-size: 0.75rem; text-transform: lowercase; letter-spacing: 0.02em; color: var(--ink-faint); white-space: nowrap; border-bottom: 1px solid var(--border); }
-  tbody td { padding: 14px 14px; border-bottom: 1px solid var(--border); white-space: nowrap; color: var(--ink); vertical-align: middle; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.78rem; }   /* compact tables (v283): was 0.84rem, 14px cell padding */
+  thead th { background: var(--surface2); text-align: left; padding: 10px 12px; font-family: 'DM Sans', sans-serif; font-weight: 500; font-size: 0.75rem; text-transform: lowercase; letter-spacing: 0.02em; color: var(--ink-faint); white-space: nowrap; border-bottom: 1px solid var(--border); }
+  tbody td { padding: 9px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; color: var(--ink); vertical-align: middle; }
   /* Every table cell on every page centres its text vertically. The serif
      (Newsreader) and mono (IBM Plex Mono) fonts carry different amounts of
      empty space above and below their letters, so the Newsreader metrics
@@ -1685,7 +1685,7 @@
 #view-expenses tbody tr:nth-child(odd) { background: var(--surface); }
 #view-expenses tbody tr:nth-child(even) { background: var(--bg); }
 #view-expenses tbody tr:hover { background: var(--terra-pale) !important; }
-#view-expenses tbody td { padding: 11px 14px; vertical-align: middle; white-space: nowrap; }
+#view-expenses tbody td { padding: 8px 12px; vertical-align: middle; white-space: nowrap; }
 #view-expenses .amount-cell { font-family: 'DM Sans', sans-serif; font-weight: 400; letter-spacing: 0.03em; font-variant-numeric: tabular-nums lining-nums; font-weight: 400; }
 #view-expenses .desc-cell { color: var(--ink-faint); font-size: 0.75rem; margin-top: 2px; white-space: normal; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
 #view-expenses .item-cell { max-width: 200px; white-space: normal; overflow: hidden; vertical-align: middle; text-align: left; }
