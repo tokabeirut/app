@@ -12316,6 +12316,9 @@ function bivRowHtml(e, sub, newDate, extras) {
 // Sort: latest date first, then (within a date) by stage (stock check on top, then Recycled,
 // Depot at the bottom, see bivStageRank), then small above big, then by
 // flavour (Cardamom Sumac, Sumac, then the rest A–Z), then by notes.
+// The order a row belongs to: the invoice / Shopify no. in notes like
+// "sold: TOKA-2026-021 · East Village" or "complimentary: toka-1024 · …".
+function bivOrderRef(e) { var m = String(e.notes || '').match(/^\s*(?:sold|complimentary|sample|samples|event)\s*:\s*([a-z]+-[\d-]+)\b/i); return m ? m[1].toUpperCase() : ''; }
 function bivSortedLog() {
   var list = bottleInventory.slice();
   list.sort(function (a, b) {
@@ -12323,6 +12326,11 @@ function bivSortedLog() {
     if (da !== db) return da < db ? 1 : -1;
     var ga = bivStageRank(a.stage), gb = bivStageRank(b.stage);
     if (ga !== gb) return ga - gb;
+    // Rows of the same order (same invoice no. in the notes) stay together:
+    // per order, in invoice order; rows without an order after them. Size and
+    // flavour then sort inside each order.
+    var oa = bivOrderRef(a), ob = bivOrderRef(b);
+    if (oa !== ob) { if (!oa) return 1; if (!ob) return -1; return oa < ob ? -1 : 1; }
     var sa = bivSizeRank(a.size), sb = bivSizeRank(b.size);
     if (sa !== sb) return sa - sb;
     var fa = bivFlavourRank(a.flavour), fb = bivFlavourRank(b.flavour);
