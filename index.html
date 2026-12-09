@@ -398,6 +398,9 @@
   #topup-body .modal-confirm-actions { margin-top: 22px; }
   #topup-body .tu-list { margin-top: 8px; }
   .tu-list { display: grid; gap: 4px; font-size: 0.85rem; }
+  .tu-row.pill-row { grid-template-columns: 140px 1fr 24px; }
+  .pill-id { text-transform: none; }
+  .pill-tag { display: table; margin: 4px 0 0; padding: 2px 8px; border-radius: 999px; font-size: 0.72em; letter-spacing: 0.02em; color: var(--accent); background: rgba(196,97,58,0.10); white-space: nowrap; }
   .tu-row { display: grid; grid-template-columns: 110px 60px 1fr 24px; gap: 8px; -webkit-align-items: center; align-items: center; }
   .biv-shop-line { margin: 10px 0 0; font-size: 0.75rem; color: var(--ink-faint); }
   .biv-stat-row { padding: 9px 0; border-bottom: 1px solid var(--border); }
@@ -3718,6 +3721,9 @@
 
 <div class="drawer-overlay" id="group-conflict-overlay"></div>
 <!-- Trace card: where a bottling comes from (infusion, fermentation, SCOBY), its ingredients and lab values. -->
+<div class="modal-confirm" id="pill-modal" onclick="if (event.target === this) closePillMove()">
+  <div class="modal-confirm-box trace-box"><div id="pill-body"></div></div>
+</div>
 <div class="modal-confirm" id="topup-modal" onclick="if (event.target === this) closeTopup()">
   <div class="modal-confirm-box trace-box"><div id="topup-body"></div></div>
 </div>
@@ -5230,6 +5236,7 @@ var plannedBrews = [];
 // comment on getBottleInvSheet_ for the two-pool (empty-by-size /
 // filled-by-flavour) model this powers.
 var bottleInventory = [];
+var pillMoves = [];   // RAPT Pill moves (backend v80, tab 'Pill moves'): { id, movedAt 'YYYY-MM-DD HH:MM' Beirut, batchUid, batchId, device, notes }
 // Codes the app writes are lowercase ("small (375ml)", "b2b"). Older rows in
 // the sheet may still say "Small (375ml)" / "B2B": they're read the same way.
 function canonSize(v) {
@@ -5481,6 +5488,7 @@ function applyAllData(res) {
     plannedInfusions = res.plannedInfusions || [];
     plannedBrews = res.plannedBrews || [];
     bottleInventory = normInvRows(res.bottleInventory);
+    if (Array.isArray(res.pillMoves)) pillMoves = res.pillMoves;
     if (Array.isArray(res.orders)) orders = res.orders;
     if (Array.isArray(res.customers)) customers = res.customers;
     setTimeout(function () { try { refreshVelozAlert(); } catch (e) {} }, 0);
@@ -6573,13 +6581,14 @@ function rowHtml(b) {
     ? lineageBtn + '<button class="edit-btn" title="Edit" onclick="openEdit(\'' + u + '\')">\u270E</button>'
       + '<button class="icon-btn" title="Restore" onclick="setArchived(\'' + u + '\', false)">' + archiveIconSvg(true) + '</button>'
       + '<button class="del-btn" title="Delete" onclick="deleteBatch(\'' + u + '\')">&times;</button>'
-    : lineageBtn + '<button class="edit-btn" title="Edit" onclick="openEdit(\'' + u + '\')">\u270E</button>'
+    : (pillCanMoveTo(b) ? '<button class="icon-btn" title="Move Pill here" onclick="openPillMove(\'' + u + '\')">' + pillIconSvg() + '</button>' : '')
+      + lineageBtn + '<button class="edit-btn" title="Edit" onclick="openEdit(\'' + u + '\')">\u270E</button>'
       + '<button class="icon-btn" title="Split off into a new vessel" onclick="openSplitDrawer(\'' + u + '\')">' + splitIconSvg() + '</button>'
       + (isCbBatch(b) ? '<button class="icon-btn" title="Top up with fresh sweet tea" onclick="openTopup(\'' + u + '\')">' + topupIconSvg() + '</button>' : '')
       + '<button class="icon-btn" title="Archive" onclick="setArchived(\'' + u + '\', true)">' + archiveIconSvg(false) + '</button>'
       + '<button class="del-btn" title="Delete" onclick="deleteBatch(\'' + u + '\')">&times;</button>';
   return '<tr data-uid="' + esc(b.uid) + '">'
-    + cellEd(jarMark(b) + esc(b.id), { type: 'batch', uid: b.uid, field: 'id', input: 'text', cls: 'id-cell' })
+    + cellEd(jarMark(b) + esc(b.id) + pillTagHtml(b), { type: 'batch', uid: b.uid, field: 'id', input: 'text', cls: 'id-cell' })
     + cellEd(((batchTotalL(b) || parseFloat(b.splitLitres) || 0) > 0 ? fmtQty(batchTotalL(b) || parseFloat(b.splitLitres), 'L') : '\u2014') + batchBranchNoteHtml(b), { type: 'batch', uid: b.uid, field: 'totalVolume', input: 'number', cls: 'num' })
     + cellEd(fmtDate(b.date), { type: 'batch', uid: b.uid, field: 'date', input: 'date' })
     + cellEd(vesselHtml(b.vessel), { type: 'batch', uid: b.uid, field: 'vessel', input: 'select', options: VESSEL_OPTS })
@@ -6774,6 +6783,90 @@ function batchBranchNoteHtml(b) {
 // Top up (continuous brew): a drop with a plus, same style as the other row icons.
 function topupIconSvg() {
   return '<svg class="arch-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c-3.5 4.2-6 7.4-6 10.4A6 6 0 0 0 18 13.4C18 10.4 15.5 7.2 12 3z"></path><path d="M12 11v6"></path><path d="M9 14h6"></path></svg>';
+}
+/* ---- RAPT Pill (Toka1) ----
+   The one RAPT Pill moves between first-fermentation batches, always in a
+   tank (CB tanks too). Each move is one row in the 'Pill moves' tab (append
+   only; the RAPT script in the other sheet reads the history). The batch
+   holding it now = the latest move; it shows "pill · since 8 Dec 15:09". */
+var PILL_DEVICE = 'Toka1';
+function pillIsTank(b) { return /tank/i.test(String(b && b.vessel || '')); }
+function pillMovesSorted() {
+  return pillMoves.filter(function (m) { return String(m.device || PILL_DEVICE) === PILL_DEVICE; })
+    .sort(function (a, c) { return String(a.movedAt) < String(c.movedAt) ? -1 : String(a.movedAt) > String(c.movedAt) ? 1 : 0; });
+}
+function pillCurrent() { var l = pillMovesSorted(); return l.length ? l[l.length - 1] : null; }
+function pillIsIn(b, m) { return !!(m && b && ((m.batchUid && String(m.batchUid) === String(b.uid)) || (!m.batchUid && String(m.batchId) === String(b.id)))); }
+function pillCanMoveTo(b) { return !!b && !b.archived && pillIsTank(b) && !pillIsIn(b, pillCurrent()); }
+function pillWhen(at) {   // '2026-12-08 15:09' → '8 Dec 15:09'
+  var m = String(at || '').match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}:\d{2})/); if (!m) return String(at || '');
+  return (+m[3]) + ' ' + ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m[2] - 1] + ' ' + m[4];
+}
+function pillTagHtml(b) {
+  if (!b || b.archived || !pillIsTank(b)) return '';
+  var m = pillCurrent();
+  return pillIsIn(b, m) ? '<span class="pill-tag" title="The RAPT Pill (' + PILL_DEVICE + ') is in this batch">pill · since ' + esc(pillWhen(m.movedAt)) + '</span>' : '';
+}
+function pillIconSvg() {
+  return '<svg class="arch-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="2.5" width="7" height="15" rx="3.5"></rect><path d="M8.5 10h7"></path><path d="M12 17.5v4"></path><path d="M9 21.5h6"></path></svg>';
+}
+function beirutNowLocal() {   // 'YYYY-MM-DDTHH:MM' in Beirut time, for a datetime-local field
+  try { return new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Beirut' }).replace(' ', 'T').slice(0, 16); }
+  catch (e) { var d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); }
+}
+var pillMoveUid = null;
+function openPillMove(u) {
+  var b = findBatch(u); if (!b) return;
+  pillMoveUid = u;
+  document.getElementById('pill-body').innerHTML = pillMoveFormHtml(b);
+  document.getElementById('pill-modal').style.display = 'flex';
+}
+function closePillMove() { document.getElementById('pill-modal').style.display = 'none'; pillMoveUid = null; }
+function pillMoveFormHtml(b) {
+  var cur = pillCurrent();
+  var h = '<div class="trace-title">Move Pill to ' + esc(b.id) + '</div>'
+    + '<div class="trace-sub">' + (cur ? 'The Pill (<span class="pill-id">' + PILL_DEVICE + '</span>) is now in <span class="pill-id">' + esc(cur.batchId) + '</span>, since ' + esc(pillWhen(cur.movedAt)) + '.' : 'No move logged yet.') + '</div>'
+    + '<div class="plan-field-row"><label class="plan-field-label">Moved at</label><div class="plan-field-input"><input type="datetime-local" id="pill-at" value="' + esc(beirutNowLocal()) + '" /></div></div>'
+    + '<div class="modal-confirm-actions"><button type="button" class="btn-ghost" onclick="closePillMove()">Cancel</button><button type="button" class="btn-primary" id="pill-save" onclick="savePillMove()">Move Pill</button></div>';
+  var list = pillMovesSorted().slice().reverse();
+  if (list.length) {
+    h += '<div class="prep-title" style="margin-top:18px">Past moves</div><div class="tu-list">';
+    list.forEach(function (m) {
+      h += '<div class="tu-row pill-row"><span>' + esc(pillWhen(m.movedAt)) + ' <span class="muted">' + esc(String(m.movedAt).slice(0, 4)) + '</span></span><span class="pill-id">' + esc(m.batchId) + '</span>'
+        + '<button type="button" class="del-btn" title="Delete this move (logged by mistake)" onclick="deletePillMove(\'' + esc(m.id) + '\')">&times;</button></div>';
+    });
+    h += '</div>';
+  }
+  return h;
+}
+function savePillMove() {
+  var b = findBatch(pillMoveUid); if (!b) return;
+  var at = String(val('pill-at') || '').replace('T', ' ').slice(0, 16);
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(at)) { alert('Fill in the date and time.'); return; }
+  var mv = { id: (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()), movedAt: at, batchUid: b.uid, batchId: b.id, device: PILL_DEVICE, notes: '' };
+  var btn = document.getElementById('pill-save'); if (btn) btn.disabled = true;
+  setSyncStatus('saving', 'saving…');
+  apiPost({ action: 'addPillMove', move: mv }, function (err, res) {
+    if (btn) btn.disabled = false;
+    if (err || !res || !res.ok) { setSyncStatus('error', 'save failed'); alert('Couldn’t save the move' + (res && res.error ? ': ' + res.error : '') + '.'); return; }
+    if (res.id) mv.id = res.id;
+    pillMoves.push(mv);
+    setSyncStatus('live', '');
+    closePillMove(); renderTable(); toast('Pill moved to ' + b.id + ' ✓');
+  });
+}
+function deletePillMove(id) {
+  var m = pillMoves.filter(function (x) { return String(x.id) === String(id); })[0]; if (!m) return;
+  if (!confirm('Delete the move to ' + m.batchId + ' on ' + pillWhen(m.movedAt) + '?')) return;
+  setSyncStatus('saving', 'saving…');
+  apiPost({ action: 'deletePillMove', id: id }, function (err, res) {
+    if (err || !res || !res.ok) { setSyncStatus('error', 'save failed'); return; }
+    pillMoves = pillMoves.filter(function (x) { return String(x.id) !== String(id); });
+    setSyncStatus('live', '');
+    renderTable();
+    var b = findBatch(pillMoveUid);
+    if (b) { if (pillCanMoveTo(b)) document.getElementById('pill-body').innerHTML = pillMoveFormHtml(b); else closePillMove(); }
+  });
 }
 function splitIconSvg() {
   return '<svg class="arch-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2"></circle><circle cx="6" cy="19" r="2"></circle><circle cx="18" cy="12" r="2"></circle><path d="M6 7v10"></path><path d="M6 9c0 3 4 3 10 3"></path></svg>';

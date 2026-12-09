@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '79 (expense currency: USD / LBP / EUR)';
+var VERSION = '80 (RAPT Pill moves)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -721,6 +721,45 @@ function deleteRowsWhere_(sh, col, val) {
     if (String(vals[i][0]) === String(val)) { sh.deleteRow(i + 2); n++; }
   }
   return n;
+}
+
+// ---- RAPT Pill moves (v80) ----
+// One row per time the RAPT Pill (device Toka1) is moved into a batch, never
+// overwritten: the RAPT script (other sheet) needs the history to know which
+// batch the Pill was in at any moment. moved_at = Beirut local time as text
+// 'YYYY-MM-DD HH:MM'. The current location = the latest moved_at per device.
+var PILL_SHEET = 'Pill moves';
+var PILL_HEADERS = ['move_pk', 'moved_at', 'batch_pk', 'batch_id', 'device', 'notes'];
+var PILL_SEED = [
+  ['2026-09-30 12:58', 'F1-20260927-TANK1'], ['2026-11-09 15:17', 'F1-20261102-TANK2'],
+  ['2026-11-15 17:56', 'F1-20261115-TANK1'], ['2026-11-20 15:33', 'F1-20261120-TANK2'],
+  ['2026-11-21 17:28', 'F1-20261120-TANK2-B'], ['2026-11-25 16:10', 'F1-20261125-TANK3'],
+  ['2026-11-30 16:46', 'F1-20261130-TANK1'], ['2026-12-07 16:14', 'F1-20261207-TANK3'],
+  ['2026-12-08 15:09', 'CB-20261201-TANK2']];
+function getPillSheet_() {
+  var sh = ensureSheet_(PILL_SHEET, PILL_HEADERS);
+  // The existing history is written once, the first time the tab is used.
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('pill_seeded')) {
+    props.setProperty('pill_seeded', '1');
+    if (sh.getLastRow() < 2) {
+      var pk = {};
+      readAll_().forEach(function (b) { pk[String(b.id)] = b.uid; });
+      var map = headerMap_(sh), n = sh.getLastColumn();
+      var rows = PILL_SEED.map(function (r) {
+        return rowFrom_({ move_pk: Utilities.getUuid(), moved_at: r[0], batch_pk: pk[r[1]] || '', batch_id: r[1], device: 'Toka1', notes: 'history (added at setup)' }, n, map);
+      });
+      sh.getRange(2, 1, rows.length, n).setNumberFormat('@').setValues(rows);
+    }
+  }
+  return sh;
+}
+function readAllPillMoves_() {
+  return readSheetObjects_(getPillSheet_(), 'move_pk').map(function (o) {
+    var at = o.moved_at;
+    if (at instanceof Date) at = Utilities.formatDate(at, 'Asia/Beirut', 'yyyy-MM-dd HH:mm');
+    return { id: String(o.move_pk), movedAt: String(at || ''), batchUid: String(o.batch_pk || ''), batchId: String(o.batch_id || ''), device: String(o.device || 'Toka1'), notes: String(o.notes || '') };
+  });
 }
 
 function getCustomersSheet_() { return ensureSheet_(CUSTOMERS_SHEET, CUSTOMER_HEADERS); }
@@ -1691,6 +1730,7 @@ function doGet(e) {
       plannedInfusions: readAllPlannedInfusions_(),
       plannedBrews: readAllPlannedBrews_(),
       bottleInventory: readAllBottleInv_(),
+      pillMoves: readAllPillMoves_(),
       orders: readAllOrders_(),
       customers: readAllCustomers_(),
       invoiceSettings: getInvoiceSettings_(),
@@ -1778,6 +1818,23 @@ function handleAction_(body) {
     var mr = findRowByKey_(msh, mmap, 'count_pk', mc.id);
     if (mr === -1) msh.appendRow(mrow); else msh.getRange(mr, 1, 1, mn).setValues([mrow]);
     return json_({ ok: true, id: mc.id });
+  }
+  // ---- RAPT Pill: log a move (append only) / delete a move logged by mistake ----
+  if (action === 'addPillMove') {
+    var pm = body.move || {};
+    var at = String(pm.movedAt || '').replace('T', ' ').slice(0, 16);
+    if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(at)) return json_({ ok: false, error: 'moved_at must be YYYY-MM-DD HH:MM' });
+    if (!pm.batchId) return json_({ ok: false, error: 'no batch' });
+    var psh = getPillSheet_(), pmap = headerMap_(psh), pn = psh.getLastColumn();
+    var pid = pm.id || Utilities.getUuid();
+    var prow = rowFrom_({ move_pk: pid, moved_at: at, batch_pk: pm.batchUid || '', batch_id: pm.batchId, device: pm.device || 'Toka1', notes: pm.notes || '' }, pn, pmap);
+    var plast = psh.getLastRow() + 1;
+    psh.getRange(plast, 1, 1, pn).setNumberFormat('@').setValues([prow]);
+    return json_({ ok: true, id: pid });
+  }
+  if (action === 'deletePillMove') {
+    deleteRowsWhere_(getPillSheet_(), 'move_pk', body.id);
+    return json_({ ok: true });
   }
   if (action === 'deleteMoneyCount') {
     var dsh = getMoneySheet_();
