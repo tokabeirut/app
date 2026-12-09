@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '81 (RAPT Pill Brix in Labo)';
+var VERSION = '82 (Pill Brix as measured + SG, no offset)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -768,7 +768,8 @@ function readAllPillMoves_() {
 // Gravity (SG) | Approx. Brix | Gravity velocity | Battery (%) | RSSI | Source.
 // getAll gets a small daily summary, not the raw rows: per batch_id and day
 // (Beirut time) the median Brix (recomputed from SG), median temperature,
-// number of readings and the latest reading. Skipped: Batch "out of liquid" /
+// number of readings and the latest reading, each with its gravity (SG).
+// Shown as measured: no offset, nothing converted (v82). Skipped: Batch "out of liquid" /
 // "calibration" / empty, SG outside 0.98–1.20. Cached 5 minutes.
 var RAPTLOG_ID = '1KY5VYoQWod5faPLQq3KT69Pgn-aOMipeLLTNA7uIils';
 var RAPTLOG_TAB = 'Readings';
@@ -780,7 +781,7 @@ function median_(a) {
 }
 function readPillDaily_() {
   var cache = CacheService.getScriptCache();
-  var hit = cache.get('pill_daily_v1');
+  var hit = cache.get('pill_daily_v2');
   if (hit) { try { return JSON.parse(hit); } catch (e) {} }
   var sh = SpreadsheetApp.openById(RAPTLOG_ID).getSheetByName(RAPTLOG_TAB);
   if (!sh || sh.getLastRow() < 2) return [];
@@ -802,39 +803,35 @@ function readPillDaily_() {
     var day = Utilities.formatDate(d, 'Asia/Beirut', 'yyyy-MM-dd'), at = Utilities.formatDate(d, 'Asia/Beirut', 'yyyy-MM-dd HH:mm');
     var brix = sgToBrix_(sg), temp = cTemp >= 0 ? parseFloat(r[cTemp]) : NaN;
     var k = bid + '|' + day;
-    if (!groups[k]) { groups[k] = { batchId: bid, date: day, brix: [], temp: [], lastAt: '', lastBrix: null, lastTemp: null }; order.push(k); }
+    if (!groups[k]) { groups[k] = { batchId: bid, date: day, brix: [], sg: [], temp: [], lastAt: '', lastBrix: null, lastSg: null, lastTemp: null }; order.push(k); }
     var g = groups[k];
-    g.brix.push(brix);
+    g.brix.push(brix); g.sg.push(sg);
     if (!isNaN(temp)) g.temp.push(temp);
-    if (at >= g.lastAt) { g.lastAt = at; g.lastBrix = brix; g.lastTemp = isNaN(temp) ? null : temp; }
+    if (at >= g.lastAt) { g.lastAt = at; g.lastBrix = brix; g.lastSg = sg; g.lastTemp = isNaN(temp) ? null : temp; }
   }
   function r2(v) { return v == null ? null : Math.round(v * 100) / 100; }
   var out = order.map(function (k) {
     var g = groups[k];
-    return { batchId: g.batchId, date: g.date, n: g.brix.length, brix: r2(median_(g.brix)), temp: r2(median_(g.temp)), lastAt: g.lastAt, lastBrix: r2(g.lastBrix), lastTemp: r2(g.lastTemp) };
+    var m4 = function (v) { return v == null ? null : Math.round(v * 10000) / 10000; };
+    return { batchId: g.batchId, date: g.date, n: g.brix.length, brix: r2(median_(g.brix)), sg: m4(median_(g.sg)), temp: r2(median_(g.temp)), lastAt: g.lastAt, lastBrix: r2(g.lastBrix), lastSg: m4(g.lastSg), lastTemp: r2(g.lastTemp) };
   });
-  try { cache.put('pill_daily_v1', JSON.stringify(out), 300); } catch (e) {}
+  try { cache.put('pill_daily_v2', JSON.stringify(out), 300); } catch (e) {}
   return out;
 }
-// Settings tab: "Pill Brix offset" (default 1.3). The Pill reads higher than
-// the refractometer; the app shows adjusted = Pill Brix − offset.
-var PILL_OFFSET_LABEL = 'Pill Brix offset';
-function getPillBrixOffset_() {
-  var sh = getSettingsSheet_(), last = Math.max(sh.getLastRow(), 1);
-  var colA = sh.getRange(1, 1, last, 2).getValues();
-  for (var i = 0; i < colA.length; i++) {
-    if (String(colA[i][0]).trim() === PILL_OFFSET_LABEL) { var v = parseFloat(colA[i][1]); return isNaN(v) ? 1.3 : v; }
-  }
-  // not there yet: add it under the last label in column A (at least row 15)
-  var row = 15;
-  for (var j = colA.length - 1; j >= 0; j--) { if (String(colA[j][0]).trim()) { row = Math.max(15, j + 2); break; } }
-  sh.getRange(row, 1).setValue(PILL_OFFSET_LABEL).setFontWeight('bold');
-  sh.getRange(row, 2).setValue(1.3);
-  return 1.3;
+// The "Pill Brix offset" setting was removed (v82): its row is taken out of
+// the settings tab once.
+function removePillOffsetSetting_() {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('pill_offset_removed')) return;
+  props.setProperty('pill_offset_removed', '1');
+  var sh = getSettingsSheet_(), last = sh.getLastRow();
+  if (last < 1) return;
+  var colA = sh.getRange(1, 1, last, 1).getValues();
+  for (var i = colA.length - 1; i >= 0; i--) if (String(colA[i][0]).trim() === 'Pill Brix offset') sh.getRange(i + 1, 1, 1, 2).clearContent().setFontWeight('normal');
 }
 // Run once from the editor after pasting, so Google asks for permission to
 // read the toka-raptlog sheet.
-function authorizePillLog() { CacheService.getScriptCache().remove('pill_daily_v1'); Logger.log(JSON.stringify(readPillDaily_().slice(-5))); Logger.log('offset ' + getPillBrixOffset_()); }
+function authorizePillLog() { CacheService.getScriptCache().remove('pill_daily_v2'); Logger.log(JSON.stringify(readPillDaily_().slice(-5))); }
 
 function getCustomersSheet_() { return ensureSheet_(CUSTOMERS_SHEET, CUSTOMER_HEADERS); }
 function getSalesLinesSheet_() { return ensureSheet_(SALES_LINES_SHEET, LINE_HEADERS); }
@@ -1792,6 +1789,7 @@ function doGet(e) {
   // Combined read: the app loads everything in one request at startup.
   // The single-sheet actions above are used to reload one page after a save.
   if (action === 'getAll') {
+    try { removePillOffsetSetting_(); } catch (e) {}
     var gaBmObj = readBottleMathSettingsObj_();
     return json_({
       ok: true,
@@ -1806,7 +1804,6 @@ function doGet(e) {
       bottleInventory: readAllBottleInv_(),
       pillMoves: readAllPillMoves_(),
       pillDaily: (function () { try { return readPillDaily_(); } catch (e) { return { error: String(e) }; } })(),
-      pillBrixOffset: (function () { try { return getPillBrixOffset_(); } catch (e) { return 1.3; } })(),
       orders: readAllOrders_(),
       customers: readAllCustomers_(),
       invoiceSettings: getInvoiceSettings_(),

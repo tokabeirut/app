@@ -402,6 +402,15 @@
   .pill-id { text-transform: none; }
   .pill-tag { display: inline-block; color: var(--accent); vertical-align: -2px; margin-left: 5px; line-height: 0; }
   .pill-svg { width: 15px; height: 15px; }
+  .labo-note { margin: 10px 0 0; font-size: 0.8rem; color: var(--ink-faint); }
+  .labo-note summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 6px; }
+  .labo-note summary::-webkit-details-marker { display: none; }
+  .labo-note .brew-tri { display: inline-block; transition: transform 0.15s; }
+  .labo-note[open] .brew-tri { transform: rotate(90deg); }
+  .labo-note-body { margin-top: 10px; max-width: 680px; padding: 12px 16px; background: var(--terra-pale); border-radius: var(--radius); line-height: 1.55; }
+  .labo-note-body p { margin: 0 0 8px; }
+  .labo-note-body p:last-child { margin-bottom: 0; }
+  .labo-note-title { font-weight: 600; color: var(--ink); }
   .pill-latest { display: block; margin-top: 2px; font-size: 0.78em; color: var(--ink-faint); white-space: nowrap; text-transform: none; }
   .pill-brix .pill-raw { display: block; font-size: 0.78em; color: var(--ink-faint); }
   .pill-fallback { color: var(--ink-faint); }
@@ -2674,6 +2683,16 @@
   <div class="content-head">
     <div class="content-title">Labo</div>
     <div class="content-sub" id="r-count">&nbsp;</div>
+  <details class="labo-note">
+    <summary>about the brix values <span class="brew-tri" aria-hidden="true">&#9656;</span></summary>
+    <div class="labo-note-body">
+      <p class="labo-note-title">Two ways of measuring Brix</p>
+      <p><b>Refractometer</b> (manual readings, until December 2026): measures how much light bends as it passes through a drop of the kombucha. More dissolved sugar bends the light more.</p>
+      <p><b>RAPT Pill</b> (rows with the Pill icon): floats in the tank and measures the liquid’s density (gravity) from how far it tilts. That gravity is converted to Brix with the standard formula for sugar water.</p>
+      <p>In fermenting kombucha, acids and a little alcohol affect the two methods differently, so their numbers are not on the same scale. Compare refractometer values with refractometer values, and Pill values with Pill values.</p>
+      <p>Compared on 23 days (30 Sep – 7 Dec 2026), the Pill read on average 1.3 °Brix higher than the refractometer, usually between 0.9 and 1.6 higher. The Pill was recalibrated in water on 9 Dec 2026, so this gap may be different from then on.</p>
+    </div>
+  </details>
   </div>
 
   <div class="content-head" style="padding-top:14px;">
@@ -5249,7 +5268,7 @@ var plannedBrews = [];
 var bottleInventory = [];
 var pillMoves = [];
 var pillDaily = [];        // RAPT Pill daily summary (backend v81): { batchId, date, n, brix (raw, median), temp (median), lastAt, lastBrix, lastTemp }
-var pillBrixOffset = 1.3;  // settings tab "Pill Brix offset": adjusted = Pill Brix − offset   // RAPT Pill moves (backend v80, tab 'Pill moves'): { id, movedAt 'YYYY-MM-DD HH:MM' Beirut, batchUid, batchId, device, notes }
+   // RAPT Pill moves (backend v80, tab 'Pill moves'): { id, movedAt 'YYYY-MM-DD HH:MM' Beirut, batchUid, batchId, device, notes }
 // Codes the app writes are lowercase ("small (375ml)", "b2b"). Older rows in
 // the sheet may still say "Small (375ml)" / "B2B": they're read the same way.
 function canonSize(v) {
@@ -5503,7 +5522,6 @@ function applyAllData(res) {
     bottleInventory = normInvRows(res.bottleInventory);
     if (Array.isArray(res.pillMoves)) pillMoves = res.pillMoves;
     if (Array.isArray(res.pillDaily)) pillDaily = res.pillDaily;
-    if (res.pillBrixOffset != null && !isNaN(parseFloat(res.pillBrixOffset))) pillBrixOffset = parseFloat(res.pillBrixOffset);
     if (Array.isArray(res.orders)) orders = res.orders;
     if (Array.isArray(res.customers)) customers = res.customers;
     setTimeout(function () { try { refreshVelozAlert(); } catch (e) {} }, 0);
@@ -6823,8 +6841,9 @@ function pillTagHtml(b) {
   var m = pillCurrent();
   if (!pillIsIn(b, m)) return '';
   var last = pillLatestFor(b.id), extra = '';
-  if (last) extra = '<span class="pill-latest" title="latest Pill reading, ' + esc(pillWhen(last.lastAt)) + ' (Brix adjusted by \u2212' + esc(fmtNum(pillBrixOffset)) + ')">'
-    + (last.lastBrix != null ? esc(pillAdj(last.lastBrix).toFixed(1)) + ' \u00b0Bx' : '') + (last.lastTemp != null ? ' \u00b7 ' + esc(String(Math.round(last.lastTemp))) + ' \u00b0C' : '') + '</span>';
+  if (last) extra = '<span class="pill-latest" title="latest Pill reading, ' + esc(pillWhen(last.lastAt)) + '">'
+    + (last.lastBrix != null ? esc(pillFmtBrix(last.lastBrix)) + ' \u00b0Bx' : '') + (last.lastSg != null ? ' (SG ' + esc(pillFmtSg(last.lastSg)) + ')' : '')
+    + (last.lastTemp != null ? ' \u00b7 ' + esc(String(Math.round(last.lastTemp))) + ' \u00b0C' : '') + '</span>';
   return '<span class="pill-tag" title="RAPT Pill (' + PILL_DEVICE + ') in this batch since ' + esc(pillWhen(m.movedAt)) + '">' + pillIconSvg() + '</span>' + extra;
 }
 // A small two-tone capsule (the Pill), tilted: one half filled in the accent colour.
@@ -13156,23 +13175,24 @@ function readingMetricCell(r, field, unit, label) {
   return cellEd(inner, { type: 'reading', uid: r.uid, field: field, input: 'number', cls: 'num' });
 }
 
-/* ---- RAPT Pill in the Labo (v289) ----
+/* ---- RAPT Pill in the Labo (v289; v290: no offset) ----
    pillDaily (from the raptlog sheet, via getAll) has one entry per batch and
-   day: median Brix (raw, from SG), median temp, the latest reading. Shown in
-   First fermentations: a "Pill Brix" column (adjusted = raw − pillBrixOffset,
-   raw in small grey); a day with Pill data but no manual reading gets its own
-   row (pill icon; Brix and temp from the Pill; pH opens "add reading" for
-   that batch and day). A manual value always wins; an empty manual Brix or
-   temp shows the Pill's in grey. */
-function pillAdj(raw) { var v = parseFloat(raw); return isNaN(v) ? null : Math.round((v - pillBrixOffset) * 10) / 10; }
+   day: median Brix (from SG, as measured), median SG, median temp, the latest
+   reading. First fermentations: a "Pill Brix" column (Brix with its SG under
+   it). Refractometer values and Pill values are never mixed or converted: a
+   day with Pill data but no manual reading gets its own row (pill icon, Brix
+   only in the Pill Brix column, temp from the Pill; pH opens "add reading"
+   for that batch and day). An empty manual temp shows the Pill's in grey. */
+function pillFmtBrix(v) { var n = parseFloat(v); return isNaN(n) ? '' : (Math.round(n * 10) / 10).toFixed(1); }
+function pillFmtSg(v) { var n = parseFloat(v); return isNaN(n) ? '' : n.toFixed(3); }
 function pillDayFor(batchId, date) {
   for (var i = 0; i < pillDaily.length; i++) if (String(pillDaily[i].batchId) === String(batchId) && String(pillDaily[i].date) === String(date)) return pillDaily[i];
   return null;
 }
 function pillBrixCellHtml(pd) {
   if (!pd || pd.brix == null) return '<td class="num muted">—</td>';
-  return '<td class="num pill-brix" title="RAPT Pill · median of ' + esc(String(pd.n)) + ' reading' + (pd.n === 1 ? '' : 's') + ' · raw ' + esc(fmtNum(pd.brix)) + ' − offset ' + esc(fmtNum(pillBrixOffset)) + '">'
-    + esc(pillAdj(pd.brix).toFixed(1)) + '<span class="pill-raw">' + esc((Math.round(pd.brix * 10) / 10).toFixed(1)) + '</span></td>';
+  return '<td class="num pill-brix" title="RAPT Pill \u00b7 median of ' + esc(String(pd.n)) + ' reading' + (pd.n === 1 ? '' : 's') + ' that day">'
+    + esc(pillFmtBrix(pd.brix)) + (pd.sg != null ? '<span class="pill-raw">SG ' + esc(pillFmtSg(pd.sg)) + '</span>' : '') + '</td>';
 }
 function pillFallbackCell(r, field, unit, pillVal) {
   var v = r[field];
@@ -13190,7 +13210,7 @@ function pillOnlyReadings() {
     var b = null;
     for (var i = 0; i < batches.length; i++) if (String(batches[i].id) === String(pd.batchId)) { b = batches[i]; break; }
     if (!b) return;
-    out.push({ uid: 'pill:' + b.uid + '|' + pd.date, pillOnly: true, pd: pd, batchUid: b.uid, batchId: b.id, date: pd.date, brix: pillAdj(pd.brix), temp: pd.temp, ph: '', notes: '', archived: !!b.archived });
+    out.push({ uid: 'pill:' + b.uid + '|' + pd.date, pillOnly: true, pd: pd, batchUid: b.uid, batchId: b.id, date: pd.date, brix: '', temp: pd.temp, ph: '', notes: '', archived: !!b.archived });
   });
   return out;
 }
@@ -13198,7 +13218,7 @@ function pillOnlyRowHtml(r) {
   var bu = esc(String(r.batchUid)).replace(/'/g, "\\'"), d = esc(r.date);
   return '<tr class="pill-only-row">'
     + '<td>' + esc(fmtDate(r.date)) + '<span class="pill-tag" title="from the RAPT Pill (no manual reading this day)">' + pillIconSvg() + '</span></td>'
-    + '<td class="num">' + (r.brix == null ? '—' : esc(r.brix.toFixed(1)) + ' %') + '</td>'
+    + '<td class="num">\u2014</td>'   // refractometer Brix: none on a Pill-only day (the Pill's is in the next column)
     + pillBrixCellHtml(r.pd)
     + '<td class="num ed pill-add" title="Add a pH reading for this day" onclick="openReadingDrawerFor(\'' + bu + '\', \'' + d + '\', \'r-ph\')">—</td>'
     + '<td class="num">' + (r.temp == null ? '—' : esc(fmtQty(Math.round(r.temp * 10) / 10, '°C'))) + '</td>'
@@ -13221,7 +13241,7 @@ function readingRowHtml(r, pillCol) {
   var pd = pillCol ? pillDayFor(readingSubject(r).id, r.date) : null;
   return '<tr>'
     + cellEd(fmtDate(r.date), { type: 'reading', uid: r.uid, field: 'date', input: 'date' })
-    + pillFallbackCell(r, 'brix', '%', pd ? pillAdj(pd.brix) : null)
+    + readingMetricCell(r, 'brix', '%', 'Brix')
     + (pillCol ? pillBrixCellHtml(pd) : '')
     + readingMetricCell(r, 'ph', '', 'pH')
     + pillFallbackCell(r, 'temp', '\u00b0C', pd ? pd.temp : null)
