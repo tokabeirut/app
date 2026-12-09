@@ -402,6 +402,11 @@
   .pill-id { text-transform: none; }
   .pill-tag { display: inline-block; color: var(--accent); vertical-align: -2px; margin-left: 5px; line-height: 0; }
   .pill-svg { width: 15px; height: 15px; }
+  .pill-latest { display: block; margin-top: 2px; font-size: 0.78em; color: var(--ink-faint); white-space: nowrap; text-transform: none; }
+  .pill-brix .pill-raw { display: block; font-size: 0.78em; color: var(--ink-faint); }
+  .pill-fallback { color: var(--ink-faint); }
+  .pill-only-row td { color: var(--ink-faint); }
+  .pill-only-row td.pill-add { cursor: pointer; }
   .form-section-title.pill-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .pill-slot { font-family: 'DM Sans', sans-serif; font-size: 0.8rem; font-weight: 400; letter-spacing: 0; color: var(--ink-faint); white-space: nowrap; }
   .pill-slot .pill-tag { margin-left: 0; }
@@ -2679,7 +2684,7 @@
     <div class="table-scroll">
       <table>
         <thead>
-          <tr><th>Date</th><th>Brix</th><th>pH</th><th>Temp</th><th>Notes</th><th></th></tr>
+          <tr><th>Date</th><th>Brix</th><th>Pill Brix</th><th>pH</th><th>Temp</th><th>Notes</th><th></th></tr>
         </thead>
         <tbody id="r-vessel-tbody"></tbody>
       </table>
@@ -2726,7 +2731,7 @@
       <div class="table-scroll">
         <table>
           <thead>
-            <tr><th>Date</th><th>Brix</th><th>pH</th><th>Temp</th><th>Notes</th><th></th></tr>
+            <tr><th>Date</th><th>Brix</th><th>Pill Brix</th><th>pH</th><th>Temp</th><th>Notes</th><th></th></tr>
           </thead>
           <tbody id="r-vessel-archived-tbody"></tbody>
         </table>
@@ -5242,7 +5247,9 @@ var plannedBrews = [];
 // comment on getBottleInvSheet_ for the two-pool (empty-by-size /
 // filled-by-flavour) model this powers.
 var bottleInventory = [];
-var pillMoves = [];   // RAPT Pill moves (backend v80, tab 'Pill moves'): { id, movedAt 'YYYY-MM-DD HH:MM' Beirut, batchUid, batchId, device, notes }
+var pillMoves = [];
+var pillDaily = [];        // RAPT Pill daily summary (backend v81): { batchId, date, n, brix (raw, median), temp (median), lastAt, lastBrix, lastTemp }
+var pillBrixOffset = 1.3;  // settings tab "Pill Brix offset": adjusted = Pill Brix − offset   // RAPT Pill moves (backend v80, tab 'Pill moves'): { id, movedAt 'YYYY-MM-DD HH:MM' Beirut, batchUid, batchId, device, notes }
 // Codes the app writes are lowercase ("small (375ml)", "b2b"). Older rows in
 // the sheet may still say "Small (375ml)" / "B2B": they're read the same way.
 function canonSize(v) {
@@ -5495,6 +5502,8 @@ function applyAllData(res) {
     plannedBrews = res.plannedBrews || [];
     bottleInventory = normInvRows(res.bottleInventory);
     if (Array.isArray(res.pillMoves)) pillMoves = res.pillMoves;
+    if (Array.isArray(res.pillDaily)) pillDaily = res.pillDaily;
+    if (res.pillBrixOffset != null && !isNaN(parseFloat(res.pillBrixOffset))) pillBrixOffset = parseFloat(res.pillBrixOffset);
     if (Array.isArray(res.orders)) orders = res.orders;
     if (Array.isArray(res.customers)) customers = res.customers;
     setTimeout(function () { try { refreshVelozAlert(); } catch (e) {} }, 0);
@@ -6812,9 +6821,18 @@ function pillWhen(at) {   // '2026-12-08 15:09' → '8 Dec 15:09'
 function pillTagHtml(b) {
   if (!b || b.archived || !pillIsTank(b)) return '';
   var m = pillCurrent();
-  return pillIsIn(b, m) ? '<span class="pill-tag" title="RAPT Pill (' + PILL_DEVICE + ') in this batch since ' + esc(pillWhen(m.movedAt)) + '">' + pillIconSvg() + '</span>' : '';
+  if (!pillIsIn(b, m)) return '';
+  var last = pillLatestFor(b.id), extra = '';
+  if (last) extra = '<span class="pill-latest" title="latest Pill reading, ' + esc(pillWhen(last.lastAt)) + ' (Brix adjusted by \u2212' + esc(fmtNum(pillBrixOffset)) + ')">'
+    + (last.lastBrix != null ? esc(pillAdj(last.lastBrix).toFixed(1)) + ' \u00b0Bx' : '') + (last.lastTemp != null ? ' \u00b7 ' + esc(String(Math.round(last.lastTemp))) + ' \u00b0C' : '') + '</span>';
+  return '<span class="pill-tag" title="RAPT Pill (' + PILL_DEVICE + ') in this batch since ' + esc(pillWhen(m.movedAt)) + '">' + pillIconSvg() + '</span>' + extra;
 }
 // A small two-tone capsule (the Pill), tilted: one half filled in the accent colour.
+function pillLatestFor(batchId) {
+  var best = null;
+  pillDaily.forEach(function (pd) { if (String(pd.batchId) === String(batchId) && (!best || String(pd.lastAt) > String(best.lastAt))) best = pd; });
+  return best;
+}
 function pillIconSvg() {
   return '<svg class="pill-svg" viewBox="0 0 24 24" aria-label="pill"><g transform="rotate(-45 12 12)"><path d="M12 8.5H6.5a3.5 3.5 0 0 0 0 7H12z" fill="currentColor"/><rect x="3" y="8.5" width="18" height="7" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.6"/></g></svg>';
 }
@@ -13138,14 +13156,75 @@ function readingMetricCell(r, field, unit, label) {
   return cellEd(inner, { type: 'reading', uid: r.uid, field: field, input: 'number', cls: 'num' });
 }
 
+/* ---- RAPT Pill in the Labo (v289) ----
+   pillDaily (from the raptlog sheet, via getAll) has one entry per batch and
+   day: median Brix (raw, from SG), median temp, the latest reading. Shown in
+   First fermentations: a "Pill Brix" column (adjusted = raw − pillBrixOffset,
+   raw in small grey); a day with Pill data but no manual reading gets its own
+   row (pill icon; Brix and temp from the Pill; pH opens "add reading" for
+   that batch and day). A manual value always wins; an empty manual Brix or
+   temp shows the Pill's in grey. */
+function pillAdj(raw) { var v = parseFloat(raw); return isNaN(v) ? null : Math.round((v - pillBrixOffset) * 10) / 10; }
+function pillDayFor(batchId, date) {
+  for (var i = 0; i < pillDaily.length; i++) if (String(pillDaily[i].batchId) === String(batchId) && String(pillDaily[i].date) === String(date)) return pillDaily[i];
+  return null;
+}
+function pillBrixCellHtml(pd) {
+  if (!pd || pd.brix == null) return '<td class="num muted">—</td>';
+  return '<td class="num pill-brix" title="RAPT Pill · median of ' + esc(String(pd.n)) + ' reading' + (pd.n === 1 ? '' : 's') + ' · raw ' + esc(fmtNum(pd.brix)) + ' − offset ' + esc(fmtNum(pillBrixOffset)) + '">'
+    + esc(pillAdj(pd.brix).toFixed(1)) + '<span class="pill-raw">' + esc((Math.round(pd.brix * 10) / 10).toFixed(1)) + '</span></td>';
+}
+function pillFallbackCell(r, field, unit, pillVal) {
+  var v = r[field];
+  if ((v === '' || v == null) && pillVal != null) {
+    return cellEd('<span class="pill-fallback" title="from the RAPT Pill">' + esc(fmtQty(Math.round(pillVal * 10) / 10, unit)) + '</span>', { type: 'reading', uid: r.uid, field: field, input: 'number', cls: 'num' });
+  }
+  return readingMetricCell(r, field, unit, field);
+}
+// One pseudo reading per (batch, day) with Pill data and no manual reading.
+function pillOnlyReadings() {
+  var manual = {}, out = [];
+  readings.forEach(function (r) { var sub = readingSubject(r); if (sub.type === 'vessel') manual[String(sub.id) + '|' + String(r.date)] = true; });
+  pillDaily.forEach(function (pd) {
+    if (manual[String(pd.batchId) + '|' + String(pd.date)] || pd.brix == null) return;
+    var b = null;
+    for (var i = 0; i < batches.length; i++) if (String(batches[i].id) === String(pd.batchId)) { b = batches[i]; break; }
+    if (!b) return;
+    out.push({ uid: 'pill:' + b.uid + '|' + pd.date, pillOnly: true, pd: pd, batchUid: b.uid, batchId: b.id, date: pd.date, brix: pillAdj(pd.brix), temp: pd.temp, ph: '', notes: '', archived: !!b.archived });
+  });
+  return out;
+}
+function pillOnlyRowHtml(r) {
+  var bu = esc(String(r.batchUid)).replace(/'/g, "\\'"), d = esc(r.date);
+  return '<tr class="pill-only-row">'
+    + '<td>' + esc(fmtDate(r.date)) + '<span class="pill-tag" title="from the RAPT Pill (no manual reading this day)">' + pillIconSvg() + '</span></td>'
+    + '<td class="num">' + (r.brix == null ? '—' : esc(r.brix.toFixed(1)) + ' %') + '</td>'
+    + pillBrixCellHtml(r.pd)
+    + '<td class="num ed pill-add" title="Add a pH reading for this day" onclick="openReadingDrawerFor(\'' + bu + '\', \'' + d + '\', \'r-ph\')">—</td>'
+    + '<td class="num">' + (r.temp == null ? '—' : esc(fmtQty(Math.round(r.temp * 10) / 10, '°C'))) + '</td>'
+    + '<td class="notes-cell"><div class="clip-inner muted">—</div></td>'
+    + '<td class="row-actions"><button class="edit-btn" title="Add a reading for this day" onclick="openReadingDrawerFor(\'' + bu + '\', \'' + d + '\', \'r-ph\')">+</button></td>'
+    + '</tr>';
+}
+// "+ add reading" for a given batch and day (from a Pill row), focus a field.
+function openReadingDrawerFor(batchUid, date, focusId) {
+  openReadingDrawer();
+  fillReadingBatchSelect(batchUid);
+  document.getElementById('r-date').value = date;
+  setTimeout(function () { var el = document.getElementById(focusId || 'r-ph'); if (el) el.focus(); }, 250);
+}
+
 /* ---- render ---- */
-function readingRowHtml(r) {
+function readingRowHtml(r, pillCol) {
   var u = esc(r.uid);
+  if (r.pillOnly) return pillOnlyRowHtml(r);
+  var pd = pillCol ? pillDayFor(readingSubject(r).id, r.date) : null;
   return '<tr>'
     + cellEd(fmtDate(r.date), { type: 'reading', uid: r.uid, field: 'date', input: 'date' })
-    + readingMetricCell(r, 'brix', '%', 'Brix')
+    + pillFallbackCell(r, 'brix', '%', pd ? pillAdj(pd.brix) : null)
+    + (pillCol ? pillBrixCellHtml(pd) : '')
     + readingMetricCell(r, 'ph', '', 'pH')
-    + readingMetricCell(r, 'temp', '\u00b0C', 'Temp')
+    + pillFallbackCell(r, 'temp', '\u00b0C', pd ? pd.temp : null)
     + cellEd('<div class="clip-inner muted"' + (r.notes ? ' data-full="' + esc(r.notes) + '"' : '') + '>' + (r.notes ? esc(r.notes) : '\u2014') + '</div>', { type: 'reading', uid: r.uid, field: 'notes', input: 'textarea', cls: 'notes-cell' })
     + '<td class="row-actions">'
       + '<button class="edit-btn" title="Edit" onclick="openReadingEdit(\'' + u + '\')">\u270E</button>'
@@ -13208,28 +13287,29 @@ function readingGroupsHtml(list, vesselMode) {
     var fullTip = s.orphaned
       ? 'Original record no longer found — it may have been deleted or replaced. Showing its last known type.'
       : ((s.type === 'vessel') ? batchSummaryText(s.uid) : '');
-    out += '<tr class="rgroup"><td colspan="6">'
+    out += '<tr class="rgroup"><td colspan="' + (vesselMode ? 7 : 6) + '">'
       + '<span class="rgroup-name' + (canGo ? ' rgroup-link' : '') + '"'
         + (fullTip ? ' data-full="' + esc(fullTip) + '"' : '')
         + (canGo ? ' onclick="' + goFn + '(\'' + esc(s.uid) + '\')"' : '')
       + '>' + esc(s.id || '(unknown)') + '</span>'
       + (s.orphaned ? '<span class="rgroup-tag rgroup-unlinked">unlinked</span>' : '')
       + '</td></tr>';
-    for (var i = 0; i < rs.length; i++) out += readingRowHtml(rs[i]);
+    for (var i = 0; i < rs.length; i++) out += readingRowHtml(rs[i], !!vesselMode);
     var inh = groups[gi].inherited || [];
     if (inh.length) {
-      out += '<tr class="r-inherited-head"><td colspan="6">Before the split \u00b7 from ' + esc(inh[0].inheritedFrom || 'parent batch') + '</td></tr>';
-      for (var ii = 0; ii < inh.length; ii++) out += inheritedReadingRowHtml(inh[ii]);
+      out += '<tr class="r-inherited-head"><td colspan="' + (vesselMode ? 7 : 6) + '">Before the split \u00b7 from ' + esc(inh[0].inheritedFrom || 'parent batch') + '</td></tr>';
+      for (var ii = 0; ii < inh.length; ii++) out += inheritedReadingRowHtml(inh[ii], !!vesselMode);
     }
   }
   return out;
 }
 // Read-only row for a reading that belongs to the parent batch (edit it there).
-function inheritedReadingRowHtml(r) {
+function inheritedReadingRowHtml(r, pillCol) {
   function m(v, unit) { return (v === '' || v == null) ? '\u2014' : esc(fmtQty(v, unit)); }
   return '<tr class="r-inherited" title="Reading on ' + esc(r.inheritedFrom || 'the parent batch') + ', before the split">'
     + '<td>' + esc(fmtDate(r.date)) + '</td>'
     + '<td class="num">' + m(r.brix, '%') + '</td>'
+    + (pillCol ? '<td></td>' : '')
     + '<td class="num">' + m(r.ph, '') + '</td>'
     + '<td class="num">' + m(r.temp, '\u00b0C') + '</td>'
     + '<td class="notes-cell"><div class="clip-inner muted">' + (r.notes ? esc(r.notes) : '\u2014') + '</div></td>'
@@ -13292,14 +13372,17 @@ function renderReadings() {
     else vAct.push(readings[i]); // vessel or unresolved subject
   }
 
+  // Days with Pill data but no manual reading get a row of their own.
+  pillOnlyReadings().forEach(function (pr) { if (pr.archived) vArchived.push(pr); else vAct.push(pr); });
   var vc = document.getElementById('r-vessel-count');
   var vHtml = readingGroupsHtml(vAct, 'active');
   if (!vHtml) {
-    if (vtb) vtb.innerHTML = '<tr><td colspan="6" class="empty">No readings on active vessels. Click \u201c+ add reading\u201d to log one.</td></tr>';
+    if (vtb) vtb.innerHTML = '<tr><td colspan="7" class="empty">No readings on active vessels. Click \u201c+ add reading\u201d to log one.</td></tr>';
     if (vc) vc.textContent = 'No vessel readings.';
   } else {
     if (vtb) vtb.innerHTML = vHtml;
-    if (vc) vc.textContent = vAct.length + (vAct.length === 1 ? ' reading' : ' readings') + ', grouped by vessel & date.';
+    var vMan = vAct.filter(function (r) { return !r.pillOnly; }).length, vPill = vAct.length - vMan;
+    if (vc) vc.textContent = vMan + (vMan === 1 ? ' reading' : ' readings') + (vPill ? ' + ' + vPill + ' Pill day' + (vPill === 1 ? '' : 's') : '') + ', grouped by vessel & date.';
   }
 
   var bc = document.getElementById('r-bottle-count');
@@ -13322,7 +13405,7 @@ function renderReadings() {
 
   var countEl = document.getElementById('r-count');
   if (countEl) {
-    var tot = vAct.length + bAct.length + iAct.length;
+    var tot = vAct.filter(function (r) { return !r.pillOnly; }).length + bAct.length + iAct.length;
     countEl.textContent = tot ? (tot + (tot === 1 ? ' active reading' : ' active readings') + ' \u00b7 vessels, infusions and bottles') : 'No active readings yet.';
   }
 
@@ -13332,7 +13415,8 @@ function renderReadings() {
   var vaHtml = readingGroupsHtml(vArchived, 'archived');
   if (vaHtml) {
     if (vatb) vatb.innerHTML = vaHtml;
-    if (vacountEl) vacountEl.textContent = vArchived.length + (vArchived.length === 1 ? ' reading' : ' readings') + ' on archived vessels.';
+    var vaMan = vArchived.filter(function (r) { return !r.pillOnly; }).length;
+    if (vacountEl) vacountEl.textContent = vaMan + (vaMan === 1 ? ' reading' : ' readings') + ' on archived vessels' + (vArchived.length > vaMan ? ' (+ ' + (vArchived.length - vaMan) + ' Pill days)' : '') + '.';
     if (vsec) vsec.style.display = '';
   } else {
     if (vatb) vatb.innerHTML = '';
