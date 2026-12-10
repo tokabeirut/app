@@ -13297,13 +13297,14 @@ function groupReadings(list) {
   });
   return groups;
 }
-function readingGroupsHtml(list, vesselMode) {
+function readingGroupsHtml(list, vesselMode, stageOpt) {
   // Each table (Vessels / Infusions / Bottles) already only contains its own
   // type, so no need for a redundant vessel/bottle/infusion pill here —
   // except for orphaned readings, which get an "unlinked" badge since their
   // source record is gone and they don't belong to any table by rights.
   var groups = groupReadings(list), out = '';
   if (vesselMode) groups = addInheritedToGroups(groups, vesselMode === 'archived');
+  if (stageOpt) groups = addPrevStagesToGroups(groups, stageOpt);
   for (var gi = 0; gi < groups.length; gi++) {
     var s = groups[gi].subject, rs = groups[gi].readings;
     var canGo = !!s.uid && s.type !== 'unknown' && !s.orphaned;
@@ -13324,13 +13325,17 @@ function readingGroupsHtml(list, vesselMode) {
       out += '<tr class="r-inherited-head"><td colspan="' + 6 + '">Before the split \u00b7 from ' + esc(inh[0].inheritedFrom || 'parent batch') + '</td></tr>';
       for (var ii = 0; ii < inh.length; ii++) out += inheritedReadingRowHtml(inh[ii], !!vesselMode);
     }
+    (groups[gi].stages || []).forEach(function (st) {
+      out += '<tr class="r-inherited-head"><td colspan="6">' + esc(st.label) + '</td></tr>';
+      st.rows.forEach(function (r) { out += inheritedReadingRowHtml(r, false, st.tip); });
+    });
   }
   return out;
 }
 // Read-only row for a reading that belongs to the parent batch (edit it there).
-function inheritedReadingRowHtml(r, pillCol) {
+function inheritedReadingRowHtml(r, pillCol, tip) {
   function m(v, unit) { return (v === '' || v == null) ? '\u2014' : esc(fmtQty(v, unit)); }
-  return '<tr class="r-inherited" title="Reading on ' + esc(r.inheritedFrom || 'the parent batch') + ', before the split">'
+  return '<tr class="r-inherited" title="' + esc(tip || ('Reading on ' + (r.inheritedFrom || 'the parent batch') + ', before the split')) + '">'
     + '<td>' + esc(fmtDate(r.date)) + '</td>'
     + '<td class="num">' + m(r.brix, '\u00b0Bx') + '</td>'
     + '<td class="num">' + m(r.ph, '') + '</td>'
@@ -13354,6 +13359,61 @@ function addInheritedToGroups(groups, wantArchived) {
     if (!inh.length) return;
     groups.push({ subject: { uid: b.uid, id: b.id, type: 'vessel', archived: !!b.archived, vessel: b.vessel }, readings: [], inherited: inh });
   });
+  return groups;
+}
+// Previous stages (v292): an infusion shows the readings of the first
+// fermentation(s) it came from (up to the infusion's start); a bottle shows
+// its infusion's readings (up to bottling) and that infusion's first
+// fermentation(s) — or, bottled straight from a vessel, that vessel's. Shown
+// read-only under the group, like a split-off's "Before the split" rows.
+function stageRowsDesc(list, cut) {
+  return list.filter(function (r) { return !cut || !r.date || String(r.date) <= String(cut); })
+    .sort(function (x, y) { return String(y.date).localeCompare(String(x.date)); });
+}
+function f1StagesBefore(src, cut, what) {
+  var out = [];
+  sourceUids(src).forEach(function (u) {
+    var b = batchByUid(u); if (!b) return;
+    var rows = stageRowsDesc(anReadingsForBatch(b), cut);
+    if (rows.length) out.push({ label: 'Before ' + what + ' · first fermentation ' + (b.id || b.vessel || ''), tip: 'Reading on ' + (b.id || 'the first fermentation') + ', before ' + what + ' (edit it there)', rows: rows });
+  });
+  return out;
+}
+function prevStagesFor(subject) {
+  if (subject.type === 'infusion') {
+    var inf = null;
+    for (var i = 0; i < infusions.length; i++) if (String(infusions[i].uid) === String(subject.uid)) { inf = infusions[i]; break; }
+    return inf ? f1StagesBefore(inf, inf.startDate, 'the infusion') : [];
+  }
+  if (subject.type === 'bottle') {
+    var bo = null;
+    for (var j = 0; j < bottles.length; j++) if (String(bottles[j].uid) === String(subject.uid)) { bo = bottles[j]; break; }
+    if (!bo) return [];
+    var src = infusionSourceOf(bo);
+    if (!src) return f1StagesBefore(bo, bo.bottlingDate, 'bottling');
+    var out = [], infRows = stageRowsDesc(readings.filter(function (r) { return String(r.batchUid) === String(src.uid); }), bo.bottlingDate);
+    if (infRows.length) out.push({ label: 'Before bottling · infusion ' + (src.id || ''), tip: 'Reading on ' + (src.id || 'the infusion') + ', before bottling (edit it there)', rows: infRows });
+    return out.concat(f1StagesBefore(src, src.startDate, 'the infusion'));
+  }
+  return [];
+}
+// Adds the previous stages to each infusion / bottle group; in the active
+// tables also makes a group for an item without readings of its own yet.
+function addPrevStagesToGroups(groups, opt) {
+  var have = {};
+  groups.forEach(function (g) {
+    if (g.subject.type !== opt.type || g.subject.orphaned) return;
+    have[String(g.subject.uid)] = true;
+    g.stages = prevStagesFor(g.subject);
+  });
+  if (!opt.archived) {
+    (opt.type === 'bottle' ? bottles : infusions).forEach(function (x) {
+      if (x.archived || have[String(x.uid)]) return;
+      var sub = { uid: x.uid, id: opt.type === 'bottle' ? (x.bottleId || '') : (x.id || ''), type: opt.type, archived: false };
+      var st = prevStagesFor(sub);
+      if (st.length) groups.push({ subject: sub, readings: [], stages: st });
+    });
+  }
   return groups;
 }
 // Archived-readings sections are folded closed by default; state persists
@@ -13409,20 +13469,22 @@ function renderReadings() {
   }
 
   var bc = document.getElementById('r-bottle-count');
-  if (!bAct.length) {
+  var bHtml = readingGroupsHtml(bAct, null, { type: 'bottle' });
+  if (!bHtml) {
     if (btb) btb.innerHTML = '<tr><td colspan="6" class="empty">No readings on active bottles. Click \u201c+ add reading\u201d and pick a bottle.</td></tr>';
     if (bc) bc.textContent = 'No bottle readings.';
   } else {
-    if (btb) btb.innerHTML = readingGroupsHtml(bAct);
+    if (btb) btb.innerHTML = bHtml;
     if (bc) bc.textContent = bAct.length + (bAct.length === 1 ? ' reading' : ' readings') + ', grouped by bottle & date.';
   }
 
   var ic = document.getElementById('r-infusion-count');
-  if (!iAct.length) {
+  var iHtml = readingGroupsHtml(iAct, null, { type: 'infusion' });
+  if (!iHtml) {
     if (itb) itb.innerHTML = '<tr><td colspan="6" class="empty">No readings on active infusions. Click \u201c+ add reading\u201d and pick an infusion.</td></tr>';
     if (ic) ic.textContent = 'No infusion readings.';
   } else {
-    if (itb) itb.innerHTML = readingGroupsHtml(iAct);
+    if (itb) itb.innerHTML = iHtml;
     if (ic) ic.textContent = iAct.length + (iAct.length === 1 ? ' reading' : ' readings') + ', grouped by infusion & date.';
   }
 
@@ -13450,7 +13512,7 @@ function renderReadings() {
   var atb = document.getElementById('r-archived-tbody');
   var acountEl = document.getElementById('r-archived-count');
   if (archived.length) {
-    if (atb) atb.innerHTML = readingGroupsHtml(archived);
+    if (atb) atb.innerHTML = readingGroupsHtml(archived, null, { type: 'bottle', archived: true });
     if (acountEl) acountEl.textContent = archived.length + (archived.length === 1 ? ' reading' : ' readings') + ' on archived bottles.';
     if (sec) sec.style.display = '';
   } else {
@@ -13462,7 +13524,7 @@ function renderReadings() {
   var iatb = document.getElementById('r-infusion-archived-tbody');
   var iacountEl = document.getElementById('r-infusion-archived-count');
   if (iArchived.length) {
-    if (iatb) iatb.innerHTML = readingGroupsHtml(iArchived);
+    if (iatb) iatb.innerHTML = readingGroupsHtml(iArchived, null, { type: 'infusion', archived: true });
     if (iacountEl) iacountEl.textContent = iArchived.length + (iArchived.length === 1 ? ' reading' : ' readings') + ' on archived infusions.';
     if (isec) isec.style.display = '';
   } else {
