@@ -412,6 +412,8 @@
   .labo-note-body p:last-child { margin-bottom: 0; }
   .labo-note-title { font-weight: 600; color: var(--ink); }
   .labo-note-body p.labo-note-title:not(:first-child) { margin-top: 14px; }
+  .plan-pill-opt { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; cursor: pointer; }
+  .plan-pill-opt .pill-tag { margin: 0; }
   .pill-latest { display: block; margin-top: 2px; font-size: 0.78em; color: var(--ink-faint); white-space: nowrap; text-transform: none; }
   .pill-note { margin-left: 4px; font-size: 0.86em; color: var(--ink-faint); white-space: nowrap; }
   .pill-only-row .pill-note { margin-left: 0; }
@@ -6389,6 +6391,7 @@ function setAmt(idV, idU, a, defUnit) {
 }
 function openDrawer() {
   editingUid = null;
+  pillOnNextBrew = false;   // only a brew ticked off with "move pill here" sets it (openBatchFromPlan)
   document.getElementById('drawer-title').textContent = 'New batch';
   document.getElementById('save-btn').textContent = 'Save batch';
   resetForm();
@@ -6499,6 +6502,8 @@ function saveBatch(onFail) {
       return;
     }
     editingUid = null;
+    if (!isEdit && pillOnNextBrew && pillIsTank(b)) logPillMoveNow(b);
+    pillOnNextBrew = false;
     closeDrawer();
     loadData();
   });
@@ -13206,6 +13211,24 @@ function readingMetricPillCell(r, field, unit, pd) {
   var inner = ((v === '' || v == null) ? '—' : esc(fmtQty(v, unit))) + (pd ? ' ' + pillNoteHtml(pd[field], field, pd) : '');
   return cellEd(inner, { type: 'reading', uid: r.uid, field: field, input: 'number', cls: 'num' });
 }
+// When was a reading taken? Its ID starts with the moment it was entered
+// (Date.now() in base 36). Only used when that moment falls on the reading's
+// own date (a reading typed in later for an earlier day gives no time).
+function readingTimeBeirut(r) {
+  var m = String(r && r.uid || '').match(/^([0-9a-z]{7,9})-/); if (!m) return '';
+  var t = parseInt(m[1], 36); if (!(t > 1.6e12 && t < Date.now() + 864e5)) return '';
+  var at = '';
+  try { at = new Date(t).toLocaleString('sv-SE', { timeZone: 'Asia/Beirut' }).slice(0, 16); } catch (e) { return ''; }
+  return at.slice(0, 10) === String(r.date || '') ? at : '';
+}
+// Was the Pill in this reading's tank when the reading was taken? (The latest
+// move before that moment.) Without a time, any Pill day counts, as before.
+function pillCoversReading(r, sub) {
+  var at = readingTimeBeirut(r); if (!at) return true;
+  var cur = null;
+  pillMovesSorted().forEach(function (m) { if (String(m.movedAt) <= at) cur = m; });
+  return !!cur && pillIsIn({ uid: sub.uid, id: sub.id }, cur);
+}
 function pillDayIcon(title) { return '<span class="pill-tag" title="' + esc(title || 'the RAPT Pill was in this tank this day') + '">' + pillIconSvg() + '</span>'; }
 // One pseudo reading per (batch, day) with Pill data and no manual reading.
 function pillOnlyReadings() {
@@ -13243,7 +13266,9 @@ function openReadingDrawerFor(batchUid, date, focusId) {
 function readingRowHtml(r, pillCol) {
   var u = esc(r.uid);
   if (r.pillOnly) return pillOnlyRowHtml(r);
-  var pd = pillCol ? pillDayFor(readingSubject(r).id, r.date) : null;
+  var sub = pillCol ? readingSubject(r) : null;
+  var pd = pillCol ? pillDayFor(sub.id, r.date) : null;
+  if (pd && !pillCoversReading(r, sub)) pd = null;   // taken after the Pill had moved to another tank
   return '<tr>'
     + cellEd(esc(fmtDate(r.date)) + (pd ? pillDayIcon() : ''), { type: 'reading', uid: r.uid, field: 'date', input: 'date' })
     + readingMetricPillCell(r, 'brix', '\u00b0Bx', pd)
@@ -14233,6 +14258,7 @@ function openBatchFromPlan(p) {
   }
   function r1(v) { return Math.round(v * 10) / 10; }
   openDrawer();
+  pillOnNextBrew = !!p.movePill;
   document.getElementById('f-date').value = p.date || todayISO();
   document.getElementById('f-tea').value = Math.round(c.teaTotal);
   document.getElementById('f-sugar').value = Math.round(c.sugarTotal) / 1000;
@@ -14345,6 +14371,10 @@ function brewBoxHtml(p) {
   h += '<div class="plan-field-row"><label class="plan-field-label">Vessel</label><div class="plan-field-input"><select onchange="setPlannedBrewField(\'' + pid + '\', \'vessel\', this.value)"><option value="">&mdash;</option>'
      + VESSEL_OPTS.split(',').map(function (v) { return '<option value="' + esc(v) + '"' + (String(p.vessel || '').toUpperCase() === v ? ' selected' : '') + '>' + esc(v) + '</option>'; }).join('')
      + '</select></div></div>';
+  if (!p.vessel || pillIsTank({ vessel: p.vessel })) {
+    var pillOn = !!p.movePill;
+    h += '<div class="plan-field-row"><label class="plan-field-label">RAPT Pill</label><div class="plan-field-input"><label class="plan-pill-opt" title="When you tick this brew as brewed, the Pill is logged as moved into the new batch at that moment"><input type="checkbox" class="task-check"' + (pillOn ? ' checked' : '') + ' onchange="setBrewPill(\'' + pid + '\', this.checked)" /> move <span class="pill-tag">' + pillIconSvg() + '</span> here</label></div></div>';
+  }
   h += '<div class="plan-field-row"><label class="plan-field-label">SCOBY source</label><div class="plan-field-input"><select onchange="setPlannedBrewField(\'' + pid + '\', \'starterUid\', this.value)">' + starterFromOptionsHtml(p.starterUid || '', '') + '</select></div></div>';
   h += '<div class="plan-field-row"><label class="plan-field-label">Target volume</label><div class="plan-field-input plan-vol-inline">'
      + '<input type="number" min="1" step="1" value="' + numPlain(V) + '" onchange="setBrewTarget(\'' + pid + '\', this.value)" />'
@@ -14411,6 +14441,20 @@ function removePlannedBrew(pid) {
       return;
     }
     setSyncStatus('live', 'connected \u00b7 google sheets');
+  });
+}
+// "move [pill] here" on a planned brew: part of the plan (saved with its
+// Save button, column move_pill, backend v83), so it works on any device.
+// When the brew is ticked as brewed and its batch is saved, the Pill is
+// logged as moved into that new batch at that moment.
+var pillOnNextBrew = false;
+function setBrewPill(pid, on) { var p = findPlannedBrew(pid); if (p) p.movePill = !!on; }
+function logPillMoveNow(b) {
+  var mv = { id: (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()), movedAt: beirutNowLocal().replace('T', ' '), batchUid: b.uid, batchId: b.id, device: PILL_DEVICE, notes: 'moved when brewed' };
+  apiPost({ action: 'addPillMove', move: mv }, function (err, res) {
+    if (err || !res || !res.ok) { alert('The batch is saved, but the Pill move couldn\u2019t be logged. Move it from the batch\u2019s edit panel.'); return; }
+    if (res.id) mv.id = res.id;
+    pillMoves.push(mv); renderTable(); toast('Pill moved to ' + b.id + ' \u2713');
   });
 }
 function setPlannedBrewField(pid, field, v) {

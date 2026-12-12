@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '82 (Pill Brix as measured + SG, no offset)';
+var VERSION = '83 (planned brew: move pill here)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -472,7 +472,8 @@ var DAILY_OPS_HEADERS = [
   'flavor1_name', 'flavor1_g', 'flavor2_name', 'flavor2_g',
   'flavor3_name', 'flavor3_g', 'flavor4_name', 'flavor4_g',
   'note_hot', 'note_tea', 'note_sugar', 'note_cold', 'note_starter',
-  'linked_infusion_pk'
+  'linked_infusion_pk',
+  'move_pill'   // planned brew: log the RAPT Pill as moved into the new batch when brewed (v83)
 ];
 
 function getDailyOpsSheet_() { return ensureSheet_(DAILY_OPS_SHEET, DAILY_OPS_HEADERS); }
@@ -596,6 +597,7 @@ function buildPlannedBrewRow_(p, ncols, map) {
   set('done', p.done ? 'yes' : '');
   set('vessel', p.vessel || '');
   set('source_f1_pk', p.starterUid || '');   // SCOBY source batch
+  set('move_pill', p.movePill ? 'yes' : '');
   return row;
 }
 
@@ -623,7 +625,8 @@ function readAllPlannedBrews_() {
       },
       done: truthy_(g(r, 'done')),
       vessel: g(r, 'vessel'),
-      starterUid: g(r, 'source_f1_pk')   // SCOBY source batch
+      starterUid: g(r, 'source_f1_pk'),   // SCOBY source batch
+      movePill: truthy_(g(r, 'move_pill'))
     });
   }
   return out;
