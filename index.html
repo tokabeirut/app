@@ -416,7 +416,6 @@
   .plan-pill-opt .pill-tag { margin: 0; }
   .pill-latest { display: block; margin-top: 2px; font-size: 0.78em; color: var(--ink-faint); white-space: nowrap; text-transform: none; }
   .pill-note { margin-left: 4px; font-size: 0.86em; color: var(--ink-faint); white-space: nowrap; }
-  .pill-only-row .pill-note { margin-left: 0; }
   .pill-fallback { color: var(--ink-faint); }
   .pill-only-row td { color: var(--ink-faint); }
   .pill-only-row td.pill-add { cursor: pointer; }
@@ -13247,9 +13246,9 @@ function pillOnlyRowHtml(r) {
   var bu = esc(String(r.batchUid)).replace(/'/g, "\\'"), d = esc(r.date);
   return '<tr class="pill-only-row">'
     + '<td>' + esc(fmtDate(r.date)) + pillDayIcon('the RAPT Pill was in this tank this day (no manual reading)') + '</td>'
-    + '<td class="num">' + pillNoteHtml(r.pd.brix, 'brix', r.pd) + '</td>'
+    + '<td class="num">\u2014 ' + pillNoteHtml(r.pd.brix, 'brix', r.pd) + '</td>'
     + '<td class="num ed pill-add" title="Add a pH reading for this day" onclick="openReadingDrawerFor(\'' + bu + '\', \'' + d + '\', \'r-ph\')">—</td>'
-    + '<td class="num">' + pillNoteHtml(r.pd.temp, 'temp', r.pd) + '</td>'
+    + '<td class="num">\u2014 ' + pillNoteHtml(r.pd.temp, 'temp', r.pd) + '</td>'
     + '<td class="notes-cell"><div class="clip-inner muted">—</div></td>'
     + '<td class="row-actions"><button class="edit-btn" title="Add a reading for this day" onclick="openReadingDrawerFor(\'' + bu + '\', \'' + d + '\', \'r-ph\')">+</button></td>'
     + '</tr>';
@@ -15513,15 +15512,25 @@ function topupNoteHtml(b) {
   var last = t.slice().sort(function (a, c) { return String(a.date) < String(c.date) ? -1 : 1; })[t.length - 1];
   return '<div class="f1-branch-note">+ ' + esc(fmtNum(Math.round(batchTopupL(b) * 10) / 10)) + ' L topped up \u00b7 last ' + esc(fmtDate(last.date)) + '</div>';
 }
-// Litres taken out of the tank since a date (SCOBY for batches, infusions, split-offs).
-function batchOutSinceL(b, since) {
+// Litres taken out of the tank since the last top-up (SCOBY for batches,
+// infusions, split-offs). On the top-up's own day only what was logged after
+// the top-up counts (IDs start with the moment they were created, base 36);
+// what was taken out earlier that day was already replaced by that top-up.
+function idTimeMs(id) { var m = String(id || '').match(/^([0-9a-z]{7,9})-/); var t = m ? parseInt(m[1], 36) : 0; return (t > 1.6e12 && t < Date.now() + 864e5) ? t : 0; }
+function batchOutSinceL(b, since, sinceT) {
   var n = 0;
+  function after(date, id) {
+    date = String(date || '');
+    if (date !== since) return date > since;
+    if (!sinceT) return true;           // no top-up yet: everything from the start date counts
+    var t = idTimeMs(id); return t ? t > sinceT : false;
+  }
   batches.forEach(function (x) {
-    if (String(x.date || '') < since) return;
+    if (!after(x.date, x.uid)) return;
     starterSources(x).forEach(function (sx) { if (String(sx.uid) === String(b.uid)) n += parseFloat(sx.l) || 0; });
   });
   infusions.forEach(function (inf) {
-    if (String(inf.startDate || '') < since) return;
+    if (!after(inf.startDate, inf.uid)) return;
     var ents = sourceEntries(inf);
     ents.forEach(function (e) {
       if (String(e.uid) !== String(b.uid)) return;
@@ -15529,7 +15538,7 @@ function batchOutSinceL(b, since) {
       n += a > 0 ? a : (ents.length === 1 ? (parseFloat(inf.volumeL) || 0) : 0);
     });
   });
-  batchBranches(b).forEach(function (x) { if (String(x.splitDate || '') >= since) n += parseFloat(x.splitLitres) || 0; });
+  batchBranches(b).forEach(function (x) { if (after(x.splitDate, x.uid)) n += parseFloat(x.splitLitres) || 0; });
   return n;
 }
 // Sweet tea for L litres, from the brew recipe (no SCOBY in a top-up).
@@ -15543,8 +15552,9 @@ function openTopup(u) {
   var b = findBatch(u); if (!b) return;
   topupUid = u;
   var t = (Array.isArray(b.topups) ? b.topups : []).slice().sort(function (a, c) { return String(a.date) < String(c.date) ? -1 : 1; });
-  var since = t.length ? t[t.length - 1].date : b.date;
-  var taken = Math.round(batchOutSinceL(b, since) * 10) / 10;
+  var last = t.length ? t[t.length - 1] : null;
+  var since = last ? last.date : b.date;
+  var taken = Math.round(batchOutSinceL(b, since, last ? (idTimeMs(last.id) || 1) : 0) * 10) / 10;
   document.getElementById('topup-body').innerHTML = topupFormHtml(b, t, taken > 0 ? taken : '');
   document.getElementById('topup-modal').style.display = 'flex';
   topupRecalc();
