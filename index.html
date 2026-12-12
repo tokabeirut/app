@@ -333,6 +333,7 @@
 
   #hist-dropdown { position: absolute; z-index: 9999; background: var(--surface); color: var(--ink); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: 0 8px 28px rgba(30, 27, 24, 0.18); padding: 4px; font-size: 0.82rem; max-height: 220px; overflow-y: auto; }
   #hist-dropdown .hist-item { padding: 6px 9px; border-radius: 5px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (pointer: coarse) { #hist-dropdown .hist-item { padding: 11px 12px; font-size: 0.95rem; } }
   #hist-dropdown .hist-item:hover, #hist-dropdown .hist-item.hist-item-active { background: var(--accent-soft, rgba(0,0,0,0.06)); }
   /* analytics */
   .an-section { margin-top: 28px; }
@@ -9628,17 +9629,31 @@ document.addEventListener('input', function (e) {
   if (el === histActiveEl && el.getAttribute && el.getAttribute('data-hist-field')) showHistDropdown(el);
 });
 document.addEventListener('focusout', function (e) {
-  if (e.target === histActiveEl) hideHistDropdown();
+  // A short delay so a tap on a suggestion (phones blur the field first) still lands.
+  var el = e.target;
+  if (el === histActiveEl) setTimeout(function () { if (histActiveEl === el && document.activeElement !== el) hideHistDropdown(); }, 200);
 });
+// When the page scrolls (on a phone it does as soon as the keyboard opens),
+// the list moves along with its field instead of disappearing (v297).
+function repositionHistDropdown() {
+  if (histActiveEl && histDropdown && histDropdown.style.display !== 'none') positionHistDropdown(histActiveEl);
+}
 document.addEventListener('scroll', function (e) {
-  // Hide when the page/an ancestor container scrolls (the dropdown would
-  // end up misaligned from its input) — but not when the scroll event is
-  // the dropdown's own list being scrolled, or selecting an item inside it
-  // wouldn't be possible.
-  if (histActiveEl && histDropdown && e.target !== histDropdown && !(histDropdown.contains && histDropdown.contains(e.target))) {
-    hideHistDropdown();
-  }
+  if (histDropdown && (e.target === histDropdown || (histDropdown.contains && histDropdown.contains(e.target)))) return;
+  repositionHistDropdown();
 }, true);
+window.addEventListener('resize', repositionHistDropdown);
+if (window.visualViewport) { window.visualViewport.addEventListener('resize', repositionHistDropdown); window.visualViewport.addEventListener('scroll', repositionHistDropdown); }
+// Touch screens: pick on touchstart/pointerdown, before the field loses focus.
+['pointerdown', 'touchstart'].forEach(function (evt) {
+  document.addEventListener(evt, function (e) {
+    var item = e.target && e.target.closest ? e.target.closest('.hist-item') : null;
+    if (item && histDropdown && histDropdown.contains(item) && histActiveEl) {
+      if (e.cancelable) e.preventDefault();
+      selectHistItem(histActiveEl, item.textContent);
+    }
+  }, { passive: false });
+});
 document.addEventListener('mousedown', function (e) {
   var item = e.target && e.target.closest ? e.target.closest('.hist-item') : null;
   if (item && histDropdown && histDropdown.contains(item) && histActiveEl) {
