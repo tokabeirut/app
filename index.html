@@ -9620,6 +9620,44 @@ function selectHistItem(el, text) {
   }
   el.focus();
 }
+/* ---- units keep their capitals (v298) ----
+   The app lowercases most text on purpose (CSS text-transform). Units like
+   "°C" and "°Bx" must keep their capital, so every piece of text that holds
+   one gets that unit wrapped in a small .keep-case span, wherever and
+   whenever it's rendered (a MutationObserver on the page). */
+var UNIT_KEEP_RE = /°(C|Bx)\b/;
+function keepUnitCaps(root) {
+  if (!root) return;
+  if (root.nodeType === 3) { wrapUnitText(root); return; }
+  if (root.nodeType !== 1 || /^(SCRIPT|STYLE|TEXTAREA|INPUT|SELECT|OPTION)$/.test(root.nodeName)) return;
+  var tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null), list = [], n;
+  while ((n = tw.nextNode())) if (UNIT_KEEP_RE.test(n.nodeValue)) list.push(n);
+  list.forEach(wrapUnitText);
+}
+function wrapUnitText(t) {
+  var p = t.parentNode;
+  if (!p || !UNIT_KEEP_RE.test(t.nodeValue) || /^(SCRIPT|STYLE|TEXTAREA|OPTION|TITLE)$/.test(p.nodeName) || (p.classList && p.classList.contains('unit-keep')) || p.isContentEditable) return;
+  var parts = t.nodeValue.split(/(°(?:C|Bx)\b)/), frag = document.createDocumentFragment();
+  parts.forEach(function (x, i) {
+    if (!x) return;
+    if (i % 2) { var sp = document.createElement('span'); sp.className = 'keep-case unit-keep'; sp.textContent = x; frag.appendChild(sp); }
+    else frag.appendChild(document.createTextNode(x));
+  });
+  p.replaceChild(frag, t);
+}
+(function () {
+  function start() {
+    keepUnitCaps(document.body);
+    if (!window.MutationObserver) return;
+    new MutationObserver(function (muts) {
+      muts.forEach(function (m) {
+        if (m.type === 'characterData') wrapUnitText(m.target);
+        else for (var i = 0; i < m.addedNodes.length; i++) keepUnitCaps(m.addedNodes[i]);
+      });
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+})();
 document.addEventListener('focusin', function (e) {
   var el = e.target;
   if (el && el.getAttribute && el.getAttribute('data-hist-field')) showHistDropdown(el);
