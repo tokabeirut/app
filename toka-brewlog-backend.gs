@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '84 (orders: delivered by Veloz / us)';
+var VERSION = '85 (shopify cod note: payment: cash)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -1064,7 +1064,8 @@ function importShopifyOrder_(so, existingNos, customers) {
   var paid = String(so.paid || '').toLowerCase() === 'paid';
   var notes = [];
   if (so.note) notes.push(so.note);
-  if (so.gateway) notes.push('payment: ' + String(so.gateway).toLowerCase());
+  // cash on delivery shows as plain "payment: cash" (v85); the payment field itself says veloz
+  if (so.gateway) notes.push('payment: ' + (/cash on delivery|\bcod\b/i.test(so.gateway) ? 'cash' : String(so.gateway).toLowerCase()));
   if (skipped.length) notes.push('not imported: ' + skipped.join(', '));
   var deliv = String(so.delivery || '').toLowerCase();
   var o = { invoiceNo: so.order_name || ('#' + so.order),   // Shopify's own order number is the invoice number
