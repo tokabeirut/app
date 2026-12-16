@@ -5655,7 +5655,7 @@ function moneyNumbers() {
 // cash on delivery → the customer paid Veloz, Veloz owes toka the drinks
 // total (orderTotal; Veloz keeps the delivery fee); paid to toka (Whish,
 // transfer, …) → toka owes Veloz the delivery fee. Veloz pays the difference.
-function isVelozDelivery(o) { if (o.deliveredBy === 'us') return false; return orderPayment(o) === 'veloz' || /^veloz\b/i.test(String(o.courierRef || '')); }
+function isVelozDelivery(o) { if (o.deliveredBy === 'us') return false; return orderPayment(o) === 'veloz' || /^veloz\b/i.test(String(o.courierRef || '')) || (String(o.delivery || '').toLowerCase() === 'delivery' && String(o.date || '') >= VELOZ_FROM); }   // v305: any delivery since Veloz started, unless delivered by us
 function velozCancelled(o) { return /cancel|returned|failed/i.test(String(o.courierStatus || '')); }
 function velozAmount(o) { return orderPayment(o) === 'veloz' ? (o.complimentary ? 0 : orderTotal(o)) : -orderDeliveryFee(o); }
 function moneyVelozOpen() {
@@ -12210,7 +12210,8 @@ function isVelozSoldRow(e) {
   var o = typeof findOrder === 'function' ? findOrder(e.orderId) : null;
   if (!o) return false;
   if (o.deliveredBy === 'us') return false;   // delivered by us: the bottles left from the atelier
-  return /veloz/i.test(o.courierRef || '') || (!!o.shopifyOrder && String(o.delivery || '').toLowerCase() === 'delivery');
+  // a delivery is Veloz's by default (v305), also for orders entered in the app, with or without a Veloz reference
+  return /veloz/i.test(o.courierRef || '') || String(o.delivery || '').toLowerCase() === 'delivery';
 }
 // Consumed: besides a batch, the picker offers "empty" (a broken empty
 // bottle, one used for a test…). Picking it shows the Size box; it saves a
