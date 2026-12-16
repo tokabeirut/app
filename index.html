@@ -11880,9 +11880,32 @@ function applyAutoArchive() {
     if (!hit || made <= 0) return;
     b.autoArchive = true;
     var arc = left <= 0;
-    if (!!b.archived !== arc) { b.archived = arc; changed = true; }
+    if (!!b.archived !== arc) { b.archived = arc; changed = true; autoArchiveDirty[b.uid] = arc; }
   });
+  if (changed) saveAutoArchive();
   return changed;
+}
+// v306: what applyAutoArchive works out is also saved to the sheet, so the
+// Bottling page shows it right from the first view (no flash of a sold-out
+// bottling in the active table). Quiet: no alerts; one save at a time.
+var autoArchiveDirty = {}, autoArchiveSaving = false;
+function saveAutoArchive() {
+  if (autoArchiveSaving) return;
+  var uids = Object.keys(autoArchiveDirty);
+  if (!uids.length) return;
+  var u = uids[0], flag = autoArchiveDirty[u];
+  delete autoArchiveDirty[u];
+  var b = null;
+  for (var i = 0; i < bottles.length; i++) if (String(bottles[i].uid) === String(u)) { b = bottles[i]; break; }
+  if (!b || !!b.archived !== flag) { saveAutoArchive(); return; }
+  var copy = JSON.parse(JSON.stringify(b));
+  delete copy.autoArchive;
+  copy.archived = flag;
+  autoArchiveSaving = true;
+  apiPost({ action: 'updateBottle', bottle: copy }, function () {
+    autoArchiveSaving = false;
+    saveAutoArchive();
+  });
 }
 function bivBottlings() {
   var groups = {}, order = [];
