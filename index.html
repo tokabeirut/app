@@ -1012,16 +1012,17 @@
   #view-sales .paid-pill.is-comp { border-color: var(--border); background: var(--surface2); color: var(--ink-faint); cursor: default; }
   /* px column widths + max(sum, 100%) like Bottling/Infusion: fills a
      laptop screen, scrolls sideways on a phone instead of squashing. */
-  .sales-table { table-layout: fixed; min-width: 1250px; width: 1250px; width: max(1250px, 100%); }
-  .sales-table th:nth-child(1), .sales-table td:nth-child(1) { width: 130px; }
+  .sales-table { table-layout: fixed; min-width: 1370px; width: 1370px; width: max(1370px, 100%); }
+  .sales-table th:nth-child(1), .sales-table td:nth-child(1) { width: 130px; }   /* no. */
   .sales-table th:nth-child(2), .sales-table td:nth-child(2) { width: 110px; }
   .sales-table th:nth-child(3), .sales-table td:nth-child(3) { width: 165px; white-space: normal; }
-  .sales-table th:nth-child(4), .sales-table td:nth-child(4) { width: 230px; white-space: normal; }
-  .sales-table th:nth-child(5), .sales-table td:nth-child(5) { width: 70px; }
-  .sales-table th:nth-child(6), .sales-table td:nth-child(6) { width: 110px; }
-  .sales-table th:nth-child(7), .sales-table td:nth-child(7) { width: 175px; }   /* paid · date */
-  .sales-table th:nth-child(8), .sales-table td:nth-child(8) { width: 160px; }
-  .sales-table th:nth-child(9), .sales-table td:nth-child(9) { width: 100px; }
+  .sales-table th:nth-child(4), .sales-table td:nth-child(4) { width: 120px; white-space: normal; }   /* delivery */
+  .sales-table th:nth-child(5), .sales-table td:nth-child(5) { width: 230px; white-space: normal; }
+  .sales-table th:nth-child(6), .sales-table td:nth-child(6) { width: 70px; }
+  .sales-table th:nth-child(7), .sales-table td:nth-child(7) { width: 110px; }
+  .sales-table th:nth-child(8), .sales-table td:nth-child(8) { width: 175px; }   /* paid · date */
+  .sales-table th:nth-child(9), .sales-table td:nth-child(9) { width: 160px; }
+  .sales-table th:nth-child(10), .sales-table td:nth-child(10) { width: 100px; }
   .crm-table { table-layout: fixed; min-width: 1340px; width: 1340px; width: max(1340px, 100%); }
   .crm-table th:nth-child(1), .crm-table td:nth-child(1) { width: 170px; white-space: normal; }
   .crm-table th:nth-child(2), .crm-table td:nth-child(2) { width: 150px; white-space: normal; }
@@ -2250,6 +2251,13 @@
             <option value="">&mdash;</option>
             <option value="delivery">delivery</option>
             <option value="pickup">pickup at the atelier</option>
+          </select>
+        </div>
+        <div class="form-group" id="o-delby-group">
+          <label for="o-delby">Delivered by</label>
+          <select id="o-delby">
+            <option value="">Veloz</option>
+            <option value="us">us</option>
           </select>
         </div>
         <div class="form-group" id="o-fee-group">
@@ -5640,7 +5648,7 @@ function moneyNumbers() {
 // cash on delivery → the customer paid Veloz, Veloz owes toka the drinks
 // total (orderTotal; Veloz keeps the delivery fee); paid to toka (Whish,
 // transfer, …) → toka owes Veloz the delivery fee. Veloz pays the difference.
-function isVelozDelivery(o) { return orderPayment(o) === 'veloz' || /^veloz\b/i.test(String(o.courierRef || '')); }
+function isVelozDelivery(o) { if (o.deliveredBy === 'us') return false; return orderPayment(o) === 'veloz' || /^veloz\b/i.test(String(o.courierRef || '')); }
 function velozCancelled(o) { return /cancel|returned|failed/i.test(String(o.courierStatus || '')); }
 function velozAmount(o) { return orderPayment(o) === 'veloz' ? (o.complimentary ? 0 : orderTotal(o)) : -orderDeliveryFee(o); }
 function moneyVelozOpen() {
@@ -10650,21 +10658,22 @@ function crmOrdersHtml() {
   }
   if (!list.length) return h + '<div class="sales-empty">' + (salesQuery ? 'No orders match “' + esc(salesQuery) + '” in this period.' : orders.length ? 'No orders in this period.' : 'No orders yet.') + '</div>';
   h += '<div class="table-wrap"><div class="table-scroll"><table class="sales-table"><thead><tr>'
-    + '<th>Invoice</th><th>Date</th><th>Customer</th><th>Items</th><th>Bottles</th><th>Total</th><th>Paid</th><th>Notes</th><th></th>'
+    + '<th>No.</th><th>Date</th><th>Customer</th><th>Delivery</th><th>Items</th><th>Bottles</th><th>Total</th><th>Paid</th><th>Notes</th><th></th>'
     + '</tr></thead><tbody>';
   list.forEach(function (o) {
     var c = customerForOrder(o);
     h += '<tr>'
-      + '<td class="mono"><button type="button" class="crm-link" onclick="openInvoice(\'' + esc(o.id) + '\')" title="Open the invoice">' + esc(o.invoiceNo || '…') + '</button></td>'
+      + '<td class="mono"><button type="button" class="crm-link" onclick="openInvoice(\'' + esc(o.id) + '\')" title="Open the invoice' + (o.invoiceNo ? ' (' + esc(o.invoiceNo) + ')' : '') + '">' + esc(orderNoLabel(o)) + '</button></td>'
       + cellEd(esc(fmtDate(o.date)), { type: 'order', uid: o.id, field: 'date', input: 'date', cls: 'mono' })
       + '<td>' + (c ? '<button type="button" class="crm-link" onclick="openCustomerDrawer(\'' + esc(c.id) + '\')"' + (c.alias ? ' title="' + esc(c.name) + '"' : '') + '>' + esc(customerDisplayName(c)) + '</button>' : esc(o.customerName || '—'))
         + ' <span class="crm-chan">' + esc(o.channel || '') + '</span></td>'
+      + '<td class="crm-deliv">' + orderDeliveryHtml(o) + '</td>'
       + '<td class="crm-items">' + (orderItemsHtml(o) || '—') + (o.deductStock ? '' : ' <span class="crm-nostock" title="These bottles were not taken out of Bottle inventory">not in stock count</span>') + '</td>'
       + '<td class="mono">' + fmtNum(orderBottles(o)) + '</td>'
       + '<td class="mono">' + orderTotalCellHtml(o) + '</td>'
       + '<td class="crm-paid-cell">' + (o.complimentary ? '<span class="paid-pill is-comp" title="Free order — nothing to pay">Complimentary</span>'
         : '<button type="button" class="paid-pill' + (o.paid ? ' is-paid' : '') + '" onclick="toggleOrderPaid(\'' + esc(o.id) + '\')" title="Click to switch between paid and unpaid">' + (o.paid ? 'Paid' + (o.paidDate ? ' · ' + esc(fmtDate(o.paidDate)) : '') : 'Unpaid') + '</button>') + '</td>'
-      + cellEd(esc(o.notes || '') + (o.courierRef ? '<div class="courier-ref">' + esc(o.courierRef + (o.courierStatus ? ' · ' + o.courierStatus : '')) + '</div>' : ''), { type: 'order', uid: o.id, field: 'notes', input: 'textarea', cls: 'notes-cell' })
+      + cellEd(esc(o.notes || ''), { type: 'order', uid: o.id, field: 'notes', input: 'textarea', cls: 'notes-cell' })
       + '<td class="row-actions"><button type="button" class="icon-btn" title="Invoice PDF" onclick="openInvoice(\'' + esc(o.id) + '\')">' + crmInvoiceIcon() + '</button>'
       + '<button type="button" class="icon-btn" title="Edit order" onclick="openOrderDrawer(\'' + esc(o.id) + '\')">&#9998;</button>'
       + '<button type="button" class="icon-btn" title="Delete order" onclick="deleteOrder(\'' + esc(o.id) + '\')">&times;</button></td>'
@@ -10977,9 +10986,27 @@ function updateOrderTotalOnly() {
   if (rIn && box && box.style.display !== 'none') tot -= parseFloat(rIn.value) || 0;
   document.getElementById('o-total').textContent = saleMoney(tot);
 }
+// Order number as shown in lists (v300): Shopify orders ("toka-1005") as
+// "shop #1005", the app's own invoices stay "TOKA-2026-021". The invoice
+// itself keeps its real number.
+function orderNoLabel(o) {
+  var n = String(o.invoiceNo || '');
+  var m = n.match(/^toka-(\d+)$/);
+  return m ? 'shop #' + m[1] : (n || '…');
+}
+// Delivery column: "Veloz TOK-0020" (+ status), "us", "pickup" or "—".
+function orderDeliveryHtml(o) {
+  var d = String(o.delivery || '').toLowerCase();
+  if (d === 'pickup') return '<span class="muted">pickup</span>';
+  if (!d && !o.courierRef) return '<span class="muted">—</span>';
+  if (o.deliveredBy === 'us') return 'us';
+  var ref = String(o.courierRef || '').replace(/^veloz\s*/i, '');
+  return 'Veloz' + (ref ? ' <span class="mono">' + esc(ref) + '</span>' : '') + (o.courierStatus ? '<div class="courier-ref">' + esc(o.courierStatus) + '</div>' : '');
+}
 function onOrderDeliveryChange() {
   var d = document.getElementById('o-delivery').value;
   document.getElementById('o-fee-group').style.visibility = d === 'pickup' ? 'hidden' : '';
+  document.getElementById('o-delby-group').style.display = d === 'delivery' ? '' : 'none';   // only for a delivery; Veloz by default
 }
 function openOrderDrawer(id) {
   var o = id ? findOrder(id) : null;
@@ -11004,6 +11031,7 @@ function openOrderDrawer(id) {
   document.getElementById('o-notes').value = o ? (o.notes || '') : '';
   document.getElementById('o-delivery').value = (o && (o.delivery === 'pickup' || o.delivery === 'delivery')) ? o.delivery : (o && o.delivery ? 'delivery' : '');
   document.getElementById('o-fee').value = (o && orderDeliveryFee(o)) ? orderDeliveryFee(o) : '';
+  document.getElementById('o-delby').value = (o && o.deliveredBy === 'us') ? 'us' : '';
   onOrderDeliveryChange();
   document.getElementById('o-courier').value = o ? (o.courierRef || '') : '';
   var csh = document.getElementById('o-courier-status');
@@ -11146,6 +11174,7 @@ function saveOrder() {
     deductStock: true,   // an order's bottles always leave Bottle inventory
     notes: val('o-notes').trim(),
     delivery: val('o-delivery'),
+    deliveredBy: (val('o-delivery') === 'delivery' && val('o-delby') === 'us') ? 'us' : '',
     deliveryFee: (val('o-delivery') === 'pickup' || val('o-fee') === '') ? '' : (parseFloat(val('o-fee')) || 0),
     shopifyOrder: prev ? (prev.shopifyOrder || '') : '',
     courierRef: val('o-courier').trim(),
@@ -11256,7 +11285,7 @@ function customerHistoryHtml(c) {
     + '<div class="hint">Next order expected ' + crmStatusChip(ins) + '<br>Estimated ' + esc(ins.basis) + '.</div>' + giftLine
     + (crmContactButtons(c) ? '<div class="crm-nudge-acts" style="margin:10px 0 4px">' + crmContactButtons(c) + '</div>' : '');
   h += '<div class="crm-hist-list">' + ins.orders.slice().reverse().map(function (o) {
-    return '<div class="crm-hist-row"><div class="crm-hist-top"><button type="button" class="crm-link mono" onclick="openInvoice(\'' + esc(o.id) + '\')">' + esc(o.invoiceNo || '…') + '</button>'
+    return '<div class="crm-hist-row"><div class="crm-hist-top"><button type="button" class="crm-link mono" onclick="openInvoice(\'' + esc(o.id) + '\')">' + esc(orderNoLabel(o)) + '</button>'
       + '<span class="mono">' + esc(fmtDate(o.date)) + '</span><span class="mono"><b>' + saleMoney(orderTotal(o)) + '</b></span>'
       + '<span class="paid-pill' + (o.paid ? ' is-paid' : '') + '">' + (o.paid ? 'Paid' : 'Unpaid') + '</span></div>'
       + '<div class="crm-hist-items">' + orderItemsHtml(o) + '</div></div>';
@@ -12170,6 +12199,7 @@ function isVelozSoldRow(e) {
   if (!e || (e.stage !== 'sold' && e.stage !== 'consumed') || !e.orderId || String(e.date || '') < VELOZ_FROM) return false;
   var o = typeof findOrder === 'function' ? findOrder(e.orderId) : null;
   if (!o) return false;
+  if (o.deliveredBy === 'us') return false;   // delivered by us: the bottles left from the atelier
   return /veloz/i.test(o.courierRef || '') || (!!o.shopifyOrder && String(o.delivery || '').toLowerCase() === 'delivery');
 }
 // Consumed: besides a batch, the picker offers "empty" (a broken empty
@@ -13364,7 +13394,11 @@ function groupReadings(list) {
   var groups = [];
   for (var k = 0; k < order.length; k++) {
     var g = map[order[k]];
-    g.readings.sort(function (a, b) { return String(a.date) < String(b.date) ? 1 : (String(a.date) > String(b.date) ? -1 : 0); });
+    // newest first; on the same day the latest reading on top (time from its ID)
+    g.readings.sort(function (a, b) {
+      if (String(a.date) !== String(b.date)) return String(a.date) < String(b.date) ? 1 : -1;
+      return idTimeMs(b.uid) - idTimeMs(a.uid);
+    });
     groups.push(g);
   }
   groups.sort(function (a, b) {
