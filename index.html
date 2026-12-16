@@ -5785,7 +5785,7 @@ function renderMoney() {
       + '<tr><td>You have</td><td class="mono mn-r">' + (n.counted ? fmtMoney(n.have) : '<span class="muted">count your balances above</span>') + '</td></tr>';
     if (n.counted) h += '<tr class="mn-total ' + (Math.abs(diff) < 20 ? 'mn-ok' : 'mn-off') + '"><td>' + (Math.abs(diff) < 20 ? 'Adds up' : diff > 0 ? 'More than expected' : 'Less than expected') + '</td><td class="mono mn-r">' + (diff > 0 ? '+' : '') + fmtMoney(diff) + '</td></tr>';
     h += '</tbody></table>';
-    if (n.counted && Math.abs(diff) >= 20) h += '<div class="mn-note">A difference usually comes from: cash spent without an expense, an order marked paid before the money came in, or the euro rate (the investment in euros was counted at the rate of that day).</div>';
+    if (n.counted && Math.abs(diff) >= 20) h += '<div class="mn-note">A difference usually comes from: cash spent without an expense, an order marked paid before the money came in, or the euro rate.</div>';
   }
   h += '</div></div>';
 
@@ -10658,7 +10658,7 @@ function crmOrdersHtml() {
   }
   if (!list.length) return h + '<div class="sales-empty">' + (salesQuery ? 'No orders match “' + esc(salesQuery) + '” in this period.' : orders.length ? 'No orders in this period.' : 'No orders yet.') + '</div>';
   h += '<div class="table-wrap"><div class="table-scroll"><table class="sales-table"><thead><tr>'
-    + '<th>No.</th><th>Date</th><th>Customer</th><th>Delivery</th><th>Items</th><th>Bottles</th><th>Total</th><th>Paid</th><th>Notes</th><th></th>'
+    + '<th>Invoice</th><th>Date</th><th>Customer</th><th>Delivery</th><th>Items</th><th>Bottles</th><th>Total</th><th>Paid</th><th>Notes</th><th></th>'
     + '</tr></thead><tbody>';
   list.forEach(function (o) {
     var c = customerForOrder(o);
@@ -10989,11 +10989,7 @@ function updateOrderTotalOnly() {
 // Order number as shown in lists (v300): Shopify orders ("toka-1005") as
 // "shop #1005", the app's own invoices stay "TOKA-2026-021". The invoice
 // itself keeps its real number.
-function orderNoLabel(o) {
-  var n = String(o.invoiceNo || '');
-  var m = n.match(/^toka-(\d+)$/);
-  return m ? 'shop #' + m[1] : (n || '…');
-}
+function orderNoLabel(o) { return String(o.invoiceNo || '') || '…'; }   // v302: shown as the real number again (no "shop #")
 // Delivery column: "Veloz TOK-0020" (+ status), "us", "pickup" or "—".
 function orderDeliveryHtml(o) {
   var d = String(o.delivery || '').toLowerCase();
