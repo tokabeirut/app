@@ -14648,10 +14648,24 @@ function setPlanInfFlavor(pid, idx, field, value) {
   if (field === 'name') p.flavours[idx].name = value;
   else p.flavours[idx].g = (value === '' ? null : parseFloat(value));
 }
+// v307: picking a source vessel fills in the litres with what is left in that
+// vessel (batchRemainingL), unless litres were typed by hand. Picking another
+// source replaces the litres again only if they were the auto-filled ones.
+var planInfAutoL = {};
 function setPlanInfField(pid, field, value) {
   var p = findPlanInf(pid); if (!p) return;
-  if (field === 'liters') p[field] = (value === '' ? null : parseFloat(value));
+  if (field === 'liters') { p[field] = (value === '' ? null : parseFloat(value)); delete planInfAutoL[pid]; }
   else p[field] = value;
+  if (field === 'sourceF1Uid') {
+    var src = null;
+    for (var i = 0; i < batches.length; i++) { if (String(batches[i].uid) === String(value)) { src = batches[i]; break; } }
+    var wasAuto = planInfAutoL[pid] != null && p.liters === planInfAutoL[pid];
+    if (src && (p.liters == null || isNaN(p.liters) || wasAuto)) {
+      var l = Math.round(batchRemainingL(src) * 100) / 100;
+      if (l > 0) { p.liters = l; planInfAutoL[pid] = l; }
+      else if (wasAuto) { p.liters = null; delete planInfAutoL[pid]; }   // nothing left in it: no auto litres
+    } else if (!src && wasAuto) { p.liters = null; delete planInfAutoL[pid]; }
+  }
   renderToday();
 }
 function setPlanInfDone(pid, done) {
