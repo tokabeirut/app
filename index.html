@@ -5476,6 +5476,7 @@ function loadData(cb) {
       return;
     }
     batches = res.batches || [];
+    autoArchiveInfusedBatches();
     renderTable();
     if (typeof renderBottles === 'function') renderBottles();   // batch tooltips/labels
     if (typeof renderReadings === 'function') renderReadings();  // batch link + active/archived split
@@ -7462,12 +7463,34 @@ function loadInfusions(cb) {
   api({ action: 'getInfusions' }, function (err, res) {
     if (err || !res || !res.ok) { if (cb) cb(err || new Error('load failed')); return; }
     infusions = res.infusions || [];
+    if (autoArchiveInfusedBatches() && typeof renderTable === 'function') renderTable();
     if (typeof renderInfusions === 'function') renderInfusions();
     if (typeof renderBottles === 'function') renderBottles();   // infusion source labels/tooltips
     if (cb) cb(null);
   });
 }
 
+// v308: a fermentation that has been fully infused (infusions took all that
+// was left: batchInfusionOutL > 0 and nothing remaining) archives itself and
+// is saved as archived. One way only: it is never un-archived automatically.
+var batchAutoArchiving = {};
+function autoArchiveInfusedBatches() {
+  if (!batches || !batches.length || !infusions || !infusions.length) return false;
+  var changed = false;
+  batches.forEach(function (b) {
+    if (b.archived || batchAutoArchiving[b.uid]) return;
+    if (!(batchTotalL(b) > 0) || !(batchInfusionOutL(b) > 0) || batchRemainingL(b) > 0.01) return;
+    batchAutoArchiving[b.uid] = true;
+    var copy = JSON.parse(JSON.stringify(b));
+    copy.archived = true;
+    b.archived = true; changed = true;
+    apiPost({ action: 'update', batch: copy }, function (err, res) {
+      delete batchAutoArchiving[b.uid];
+      if (err || !res || !res.ok) b.archived = false;   // try again on the next load
+    });
+  });
+  return changed;
+}
 /* ---- derived values ---- */
 function daysBetween(aIso, bIso) {
   if (!aIso || !bIso) return null;
