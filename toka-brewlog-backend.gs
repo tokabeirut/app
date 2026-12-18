@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '86 (shopify import: no payment note)';
+var VERSION = '87 (raptlog tab: Rapt log)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -767,7 +767,7 @@ function readAllPillMoves_() {
 
 // ---- RAPT Pill readings (v81) ----
 // The Pill's readings live in a separate Google Sheet (toka-raptlog, tab
-// Readings, one row per hour): Timestamp | Date | Device | Batch | Temp (°C) |
+// Rapt log — called Readings before v87, one row per hour): Timestamp | Date | Device | Batch | Temp (°C) |
 // Gravity (SG) | Approx. Brix | Gravity velocity | Battery (%) | RSSI | Source.
 // getAll gets a small daily summary, not the raw rows: per batch_id and day
 // (Beirut time) the median Brix (recomputed from SG), median temperature,
@@ -775,7 +775,7 @@ function readAllPillMoves_() {
 // Shown as measured: no offset, nothing converted (v82). Skipped: Batch "out of liquid" /
 // "calibration" / empty, SG outside 0.98–1.20. Cached 5 minutes.
 var RAPTLOG_ID = '1KY5VYoQWod5faPLQq3KT69Pgn-aOMipeLLTNA7uIils';
-var RAPTLOG_TAB = 'Readings';
+var RAPTLOG_TAB = 'Rapt log';   // v87: tab renamed from 'Readings' (still read as a fallback)
 function sgToBrix_(sg) { return ((182.4601 * sg - 775.6821) * sg + 1262.7794) * sg - 669.5622; }
 function median_(a) {
   if (!a.length) return null;
@@ -786,7 +786,8 @@ function readPillDaily_() {
   var cache = CacheService.getScriptCache();
   var hit = cache.get('pill_daily_v2');
   if (hit) { try { return JSON.parse(hit); } catch (e) {} }
-  var sh = SpreadsheetApp.openById(RAPTLOG_ID).getSheetByName(RAPTLOG_TAB);
+  var ss_ = SpreadsheetApp.openById(RAPTLOG_ID);
+  var sh = ss_.getSheetByName(RAPTLOG_TAB) || ss_.getSheetByName('Readings');
   if (!sh || sh.getLastRow() < 2) return [];
   var data = sh.getDataRange().getValues(), hdr = data[0].map(function (h) { return String(h).trim(); });
   function col(test) { for (var i = 0; i < hdr.length; i++) if (test(hdr[i])) return i; return -1; }
