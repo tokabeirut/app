@@ -6838,7 +6838,7 @@ function batchRemainingL(b) {
 // was partly used as SCOBY for another batch: just "→ 15 L" (what is left in
 // it). Details live in the edit drawers.
 function batchBranchNoteHtml(b) {
-  if ((!batchBranches(b).length && !(batchScobyOutL(b) > 0) && !(batchInfusionOutL(b) > 0) && !(batchTopupL(b) > 0)) || !((batchTotalL(b) || parseFloat(b.splitLitres) || 0) > 0)) return '';
+  if ((!batchBranches(b).length && !(batchScobyOutL(b) > 0) && !(batchInfusionOutL(b) > 0) && !(Array.isArray(b.topups) && b.topups.length)) || !((batchTotalL(b) || parseFloat(b.splitLitres) || 0) > 0)) return '';
   var left = Math.round(batchRemainingL(b) * 100) / 100;
   if (left === Math.round((batchTotalL(b) || parseFloat(b.splitLitres) || 0) * 100) / 100) return '';   // back at its volume (e.g. a topped-up CB tank): no line
   if (left === 0) return '';   // nothing left: no line (the batch gets archived); below 0 shows e.g. "→ -2 L"
@@ -15693,11 +15693,21 @@ var cmpOnlyDiff = false;
    'topups') and adds to the litres left in the tank. */
 var topupUid = null;
 function findBatch(u) { for (var i = 0; i < batches.length; i++) if (String(batches[i].uid) === String(u)) return batches[i]; return null; }
+// v311: a "discarded" entry lives in the same list: negative litres, kind 'discard', no tea or sugar.
+function isDiscardEntry(t) { return !!t && (t.kind === 'discard' || (parseFloat(t.l) || 0) < 0); }
+function batchTopupsOnly(b) { return (Array.isArray(b.topups) ? b.topups : []).filter(function (t) { return !isDiscardEntry(t); }); }
 function topupNoteHtml(b) {
-  var t = Array.isArray(b.topups) ? b.topups : [];
-  if (!t.length) return '';
-  var last = t.slice().sort(function (a, c) { return String(a.date) < String(c.date) ? -1 : 1; })[t.length - 1];
-  return '<div class="f1-branch-note">+ ' + esc(fmtNum(Math.round(batchTopupL(b) * 10) / 10)) + ' L topped up \u00b7 last ' + esc(fmtDate(last.date)) + '</div>';
+  var all = Array.isArray(b.topups) ? b.topups : [];
+  if (!all.length) return '';
+  var t = batchTopupsOnly(b), parts = [];
+  if (t.length) {
+    var last = t.slice().sort(function (a, c) { return String(a.date) < String(c.date) ? -1 : 1; })[t.length - 1];
+    var addL = t.reduce(function (a, x) { return a + (parseFloat(x.l) || 0); }, 0);
+    parts.push('+ ' + fmtNum(Math.round(addL * 10) / 10) + ' L topped up \u00b7 last ' + fmtDate(last.date));
+  }
+  var disL = all.filter(isDiscardEntry).reduce(function (a, x) { return a + Math.abs(parseFloat(x.l) || 0); }, 0);
+  if (disL > 0) parts.push(fmtNum(Math.round(disL * 10) / 10) + ' L discarded');
+  return '<div class="f1-branch-note">' + esc(parts.join(' \u00b7 ')) + '</div>';
 }
 // Litres taken out of the tank since the last top-up (SCOBY for batches,
 // infusions, split-offs). On the top-up's own day only what was logged after
@@ -15739,37 +15749,65 @@ function openTopup(u) {
   var b = findBatch(u); if (!b) return;
   topupUid = u;
   var t = (Array.isArray(b.topups) ? b.topups : []).slice().sort(function (a, c) { return String(a.date) < String(c.date) ? -1 : 1; });
-  var last = t.length ? t[t.length - 1] : null;
-  var since = last ? last.date : b.date;
-  var taken = Math.round(batchOutSinceL(b, since, last ? (idTimeMs(last.id) || 1) : 0) * 10) / 10;
+  var adds = t.filter(function (x) { return !isDiscardEntry(x); });
+  var last = adds.length ? adds[adds.length - 1] : null;
+  var since = last ? last.date : b.date, sinceT = last ? (idTimeMs(last.id) || 1) : 0;
+  var taken = batchOutSinceL(b, since, sinceT);
+  // Litres discarded since the last top-up were also taken out.
+  t.forEach(function (x) {
+    if (!isDiscardEntry(x)) return;
+    var d = String(x.date || ''), after = d !== since ? d > since : (!sinceT || (idTimeMs(x.id) || 0) > sinceT);
+    if (after) taken += Math.abs(parseFloat(x.l) || 0);
+  });
+  taken = Math.round(taken * 10) / 10;
+  topupMode = 'add';
   document.getElementById('topup-body').innerHTML = topupFormHtml(b, t, taken > 0 ? taken : '');
   document.getElementById('topup-modal').style.display = 'flex';
   topupRecalc();
 }
 function closeTopup() { document.getElementById('topup-modal').style.display = 'none'; topupUid = null; }
 function topupFormHtml(b, list, defL) {
+  var nowL = esc(fmtNum(Math.round(batchRemainingL(b) * 10) / 10));
   var h = '<div class="trace-title">Top up ' + esc(b.id) + '</div>'
-    + '<div class="trace-sub">Fresh sweet tea, same recipe as a normal brew. It adds to what\u2019s left in the tank (now ' + esc(fmtNum(Math.round(batchRemainingL(b) * 10) / 10)) + ' L).</div>'
+    + '<div class="sc-loc" style="margin-top:10px"><button type="button" id="tu-mode-add" class="on" onclick="setTopupMode(\'add\')">top up</button><button type="button" id="tu-mode-discard" onclick="setTopupMode(\'discard\')">discarded</button></div>'
+    + '<div class="trace-sub" id="tu-sub-add">Fresh sweet tea, same recipe as a normal brew. It adds to what\u2019s left in the tank (now ' + nowL + ' L).</div>'
+    + '<div class="trace-sub" id="tu-sub-discard" style="display:none">Kombucha poured away, not used for anything else. It comes off what\u2019s left in the tank (now ' + nowL + ' L), and the next top-up suggests replacing it.</div>'
     + '<div class="plan-field-row"><label class="plan-field-label">Date</label><div class="plan-field-input"><input type="date" id="tu-date" value="' + esc(todayISO()) + '" /></div></div>'
-    + '<div class="plan-field-row"><label class="plan-field-label">Sweet tea added</label><div class="plan-field-input plan-vol-inline"><input type="number" min="0" step="any" id="tu-l" value="' + esc(defL) + '" oninput="topupRecalc()" /><span class="plan-vol-unit">L</span></div></div>'
-    + (defL ? '<div class="sec-note">' + esc(fmtNum(defL)) + ' L was taken out since the last top-up.</div>' : '')
+    + '<div class="plan-field-row"><label class="plan-field-label" id="tu-l-label">Sweet tea added</label><div class="plan-field-input plan-vol-inline"><input type="number" min="0" step="any" id="tu-l" value="' + esc(defL) + '" oninput="topupRecalc()" /><span class="plan-vol-unit">L</span></div></div>'
+    + (defL ? '<div class="sec-note" id="tu-taken-note">' + esc(fmtNum(defL)) + ' L was taken out since the last top-up.</div>' : '')
     + '<div class="plan-src" id="tu-calc"></div>'
     + '<div class="plan-field-row"><label class="plan-field-label">Notes</label><div class="plan-field-input"><input type="text" id="tu-notes" placeholder="optional" /></div></div>'
     + '<div class="modal-confirm-actions"><button type="button" class="btn-ghost" onclick="closeTopup()">Cancel</button><button type="button" class="btn-primary" id="tu-save" onclick="saveTopup()">Save top-up</button></div>';
   if (list.length) {
     h += '<div class="prep-title" style="margin-top:18px">Earlier top-ups</div><div class="tu-list">';
     list.slice().reverse().forEach(function (x) {
-      h += '<div class="tu-row"><span>' + esc(fmtDate(x.date)) + '</span><span>' + esc(fmtNum(x.l)) + ' L</span><span class="muted">' + esc(x.notes || '') + '</span>'
-        + '<button type="button" class="del-btn" title="Remove this top-up" onclick="removeTopup(\'' + esc(x.id || '') + '\')">&times;</button></div>';
+      var dis = isDiscardEntry(x);
+      h += '<div class="tu-row"><span>' + esc(fmtDate(x.date)) + '</span><span style="white-space:nowrap">' + (dis ? '\u2212' + esc(fmtNum(Math.abs(parseFloat(x.l) || 0))) + ' L discarded' : esc(fmtNum(x.l)) + ' L') + '</span><span class="muted">' + esc(x.notes || '') + '</span>'
+        + '<button type="button" class="del-btn" title="Remove this line" onclick="removeTopup(\'' + esc(x.id || '') + '\')">&times;</button></div>';
     });
     h += '</div>';
   }
   return h;
 }
+var topupMode = 'add';
+function setTopupMode(m) {
+  topupMode = m === 'discard' ? 'discard' : 'add';
+  var dis = topupMode === 'discard';
+  ['add', 'discard'].forEach(function (k) {
+    var bt = document.getElementById('tu-mode-' + k); if (bt) bt.className = (k === topupMode) ? 'on' : '';
+    var sb = document.getElementById('tu-sub-' + k); if (sb) sb.style.display = (k === topupMode) ? '' : 'none';
+  });
+  var lab = document.getElementById('tu-l-label'); if (lab) lab.textContent = dis ? 'Litres discarded' : 'Sweet tea added';
+  var note = document.getElementById('tu-taken-note'); if (note) note.style.display = dis ? 'none' : '';
+  var inp = document.getElementById('tu-l');
+  if (inp) { if (dis) { inp.setAttribute('data-add', inp.value); inp.value = ''; } else if (inp.hasAttribute('data-add')) inp.value = inp.getAttribute('data-add'); }
+  var btn = document.getElementById('tu-save'); if (btn) btn.textContent = dis ? 'Save discarded' : 'Save top-up';
+  topupRecalc();
+}
 function topupRecalc() {
   var el = document.getElementById('tu-calc'); if (!el) return;
   var L = parseFloat(val('tu-l'));
-  if (!(L > 0)) { el.innerHTML = ''; return; }
+  if (topupMode === 'discard' || !(L > 0)) { el.innerHTML = ''; return; }
   var c = topupCalc(L);
   el.innerHTML = 'For ' + rn(esc(fmtNum(L))) + ' L: ' + rn(esc(fmtNum(Math.round(c.tea)))) + ' g tea and ' + rn(esc(String(Math.round(c.sugar / 10) / 100))) + ' kg sugar in '
     + rn(esc(fmtNum(Math.round(c.hot * 10) / 10))) + ' L hot water, then ' + rn(esc(fmtNum(Math.round(c.cold * 10) / 10))) + ' L cold water. Add it once it\u2019s cooled to 26 \u00b0C.';
@@ -15787,15 +15825,18 @@ function saveTopupList(b, list, done) {
 function saveTopup() {
   var b = findBatch(topupUid); if (!b) return;
   var L = parseFloat(val('tu-l')), d = val('tu-date') || todayISO();
-  if (!(L > 0)) { alert('Enter how many litres of sweet tea you added.'); return; }
-  var c = topupCalc(L);
-  var list = (Array.isArray(b.topups) ? b.topups : []).concat([{ id: uid(), date: d, l: L, teaG: Math.round(c.tea), sugarKg: Math.round(c.sugar / 10) / 100, notes: val('tu-notes').trim() }]);
+  var dis = topupMode === 'discard';
+  if (!(L > 0)) { alert(dis ? 'Enter how many litres you discarded.' : 'Enter how many litres of sweet tea you added.'); return; }
+  var entry;
+  if (dis) entry = { id: uid(), date: d, l: -L, kind: 'discard', teaG: 0, sugarKg: 0, notes: val('tu-notes').trim() };
+  else { var c = topupCalc(L); entry = { id: uid(), date: d, l: L, teaG: Math.round(c.tea), sugarKg: Math.round(c.sugar / 10) / 100, notes: val('tu-notes').trim() }; }
+  var list = (Array.isArray(b.topups) ? b.topups : []).concat([entry]);
   var btn = document.getElementById('tu-save'); if (btn) { btn.disabled = true; btn.textContent = 'saving\u2026'; }
-  saveTopupList(b, list, function (ok) { if (ok) closeTopup(); else if (btn) { btn.disabled = false; btn.textContent = 'Save top-up'; } });
+  saveTopupList(b, list, function (ok) { if (ok) closeTopup(); else if (btn) { btn.disabled = false; btn.textContent = dis ? 'Save discarded' : 'Save top-up'; } });
 }
 function removeTopup(id) {
   var b = findBatch(topupUid); if (!b || !id) return;
-  if (!confirm('Remove this top-up?')) return;
+  if (!confirm('Remove this line?')) return;
   saveTopupList(b, b.topups.filter(function (x) { return String(x.id) !== String(id); }), function (ok) { if (ok) openTopup(b.uid); });
 }
 function openTraceCard(bUid, gUid) {
