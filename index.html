@@ -1847,6 +1847,9 @@
   .biv-labels { margin-top: 36px; }
   .sc-row { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
   .sc-row:last-child { border-bottom: none; }
+  .sc-loc { display: -webkit-flex; display: flex; gap: 6px; margin-bottom: 14px; }
+  .sc-loc button { -webkit-flex: 1; flex: 1; border: 1px solid var(--border); background: var(--surface2); color: var(--ink-faint); border-radius: 99px; padding: 7px 10px; font-family: 'DM Sans', sans-serif; font-size: 0.78rem; cursor: pointer; }
+  .sc-loc button.on { border-color: var(--terra); background: var(--terra-pale); color: var(--terra); }
   .sc-name { -webkit-flex: 1 1 auto; flex: 1 1 auto; min-width: 0; }
   .sc-sub { font-size: 0.8rem; color: var(--ink-faint); margin-top: 2px; }
   .sc-row .sc-in { width: 80px; -webkit-flex: 0 0 80px; flex: 0 0 80px; text-align: right; }
@@ -2168,7 +2171,8 @@
     <button class="drawer-close" onclick="closeStockCheck()">&times;</button>
   </div>
   <div class="drawer-body">
-    <div class="hint" style="margin-bottom:14px">Type what you counted in the fridge per batch. Where a shelf mixes two batches, split it as best you can: the total per size matters most. Saving adds a "stock check" line for every batch that differs, so the app matches your count from today on.</div>
+    <div class="sc-loc"><button type="button" id="sc-loc-atelier" onclick="setStockCheckLoc('atelier')">atelier</button><button type="button" id="sc-loc-veloz" onclick="setStockCheckLoc('veloz')">Veloz</button></div>
+    <div class="hint" id="sc-hint" style="margin-bottom:14px">&nbsp;</div>
     <div class="form-group"><label for="sc-date">Date of the count</label><input type="date" id="sc-date" /></div>
     <div id="sc-body"></div>
   </div>
@@ -11651,7 +11655,7 @@ function bivBalances() {
       // atelier, and counted as stock "received" for the progress bar.
       atelierEmpty[scat] = (atelierEmpty[scat] || 0) + Math.abs(q);
       received[scat] = (received[scat] || 0) + Math.abs(q);
-    } else if (stage === 'check') {
+    } else if (stage === 'check' || stage === 'check-veloz') {   // both count in the total; where they are comes from the per-batch count
       // Stock check: the difference between what was counted and what the
       // app had, for one bottling (+ more in the fridge, − fewer).
       checkByFlavourSize[fcat] = checkByFlavourSize[fcat] || {};
@@ -11965,7 +11969,7 @@ function bivBottlings() {
     if (st === 'filled') ev.push({ d: e.date || '', o: 0, i: idx, e: e });
     else if (st === 'veloz') ev.push({ d: e.date || '', o: 1, i: idx, e: e });
     else if (st === 'sold' || st === 'consumed') ev.push({ d: e.date || '', o: 2, i: idx, e: e });
-    else if (st === 'check') ev.push({ d: e.date || '', o: 3, i: idx, e: e });
+    else if (st === 'check' || st === 'check-veloz') ev.push({ d: e.date || '', o: 3, i: idx, e: e });
   });
   ev.sort(function (a, c) { return a.d < c.d ? -1 : a.d > c.d ? 1 : (a.o - c.o) || (a.i - c.i); });
   var debt = {}, alloc = {};   // alloc: row id → [[bottling key, bottles], …] for rows without a batch
@@ -12015,7 +12019,8 @@ function bivBottlings() {
       if (q > 0) (debt[flk(fl) + '|' + sz] = debt[flk(fl) + '|' + sz] || []).push({ id: e.id, q: q });
     } else {
       g = e.bottling ? find(e.bottling, fl) : null;
-      if (g) g.at.atelier[sz] = Math.max(0, (g.at.atelier[sz] || 0) + q);
+      var cL = (e.stage === 'check-veloz') ? 'veloz' : 'atelier';   // v309: Veloz stock checks correct the Veloz count
+      if (g) g.at[cL][sz] = Math.max(0, (g.at[cL][sz] || 0) + q);
     }
   });
   list.forEach(function (g) {
@@ -12194,7 +12199,7 @@ var BIV_SIZE_OPTS = 'small (375ml),big (750ml)';
 var BIV_FLAVOUR_OPTS = 'Sumac,Cardamom Sumac';
 var BIV_STAGE_OPTS = 'depot:Depot,atelier:Atelier,filled:Filled,sold:Sold,consumed:Consumed,consumed-empty:Consumed (empty),other:Other';
 // Old recycled rows keep "Recycled" in their own stage picker; no other row offers it.
-function bivStageOpts(e) { return e && e.stage === 'recycled' ? BIV_STAGE_OPTS.replace(',other:', ',recycled:Recycled,other:') : BIV_STAGE_OPTS; }
+function bivStageOpts(e) { if (e && (e.stage === 'check' || e.stage === 'check-veloz')) return 'check:Stock check (atelier),check-veloz:Stock check · Veloz'; return e && e.stage === 'recycled' ? BIV_STAGE_OPTS.replace(',other:', ',recycled:Recycled,other:') : BIV_STAGE_OPTS; }
 function bivOptionsHtml(optStr) {
   var parts = optStr.split(','), h = '';
   for (var i = 0; i < parts.length; i++) {
@@ -12420,6 +12425,7 @@ function bivStageLabel(stage) {
   if (stage === 'sold') return 'sold';
   if (stage === 'other') return 'other';
   if (stage === 'check') return 'stock check';
+  if (stage === 'check-veloz') return 'stock check · Veloz';
   if (stage === 'veloz') return 'Veloz';
   return 'depot';
 }
@@ -12586,7 +12592,7 @@ function bivFlavourRank(flavour) {
 // Top to bottom within a day: Recycled, Sold, Consumed, Filled, Atelier,
 // Other, Depot (an empty stage counts as Depot).
 function bivStageRank(stage) {
-  var order = ['check', 'recycled', 'sold', 'consumed', 'consumed-empty', 'filled', 'veloz', 'atelier', 'other', 'depot'];   // stock check on top of its day
+  var order = ['check', 'check-veloz', 'recycled', 'sold', 'consumed', 'consumed-empty', 'filled', 'veloz', 'atelier', 'other', 'depot'];   // stock check on top of its day
   var i = order.indexOf(stage || 'depot');
   return i < 0 ? order.length : i;
 }
@@ -13053,13 +13059,16 @@ function bivLabelsHtml() {
    bottling), dated the day of the count. bivBottlings applies it to that
    batch on that day, bivBalances to the filled stock. Only the flavours we
    sell are listed (SELL_FLAVOURS). */
-function stockCheckBatches() {
+// v309: counted per place — the atelier fridge ('check' rows) or the Veloz
+// warehouse ('check-veloz' rows); each compares with the app's count at that place only.
+var scLoc = 'atelier';
+function stockCheckBatches(loc) {
   var out = [];
   bivBottlings().forEach(function (g) {
     if (!isSellFlavour(g.flavour)) return;
     Object.keys(g.made).forEach(function (sz) {
       if (!(g.made[sz] > 0)) return;
-      out.push({ g: g, size: sz, left: Math.max(0, g.left[sz] || 0) });
+      out.push({ g: g, size: sz, left: Math.max(0, ((g.at || {})[loc || 'atelier'] || {})[sz] || 0) });
     });
   });
   // Batches that still have bottles, plus the ones from the last 45 days.
@@ -13069,8 +13078,24 @@ function stockCheckBatches() {
 }
 var scRows = [];
 function openStockCheck() {
-  scRows = stockCheckBatches();
   document.getElementById('sc-date').value = todayISO();
+  setStockCheckLoc(scLoc || 'atelier');
+  document.getElementById('sc-drawer').classList.add('open');
+  document.getElementById('sc-overlay').classList.add('open');
+}
+function setStockCheckLoc(loc) {
+  scLoc = loc === 'veloz' ? 'veloz' : 'atelier';
+  ['atelier', 'veloz'].forEach(function (l) { var b = document.getElementById('sc-loc-' + l); if (b) b.className = l === scLoc ? 'on' : ''; });
+  var hint = document.getElementById('sc-hint');
+  if (hint) hint.innerHTML = scLoc === 'veloz'
+    ? 'Type what Veloz has in their warehouse per batch (their stock list). Saving adds a "stock check · Veloz" line for every batch that differs, so the Veloz count matches from today on. The atelier stays as it is.'
+    : 'Type what you counted in the fridge at the atelier per batch, without the bottles at Veloz. Where a shelf mixes two batches, split it as best you can: the total per size matters most. Saving adds a "stock check" line for every batch that differs, so the atelier count matches from today on.';
+  var btn = document.getElementById('sc-save');
+  if (btn) btn.textContent = scLoc === 'veloz' ? 'Save Veloz stock check' : 'Save atelier stock check';
+  renderStockCheckRows();
+}
+function renderStockCheckRows() {
+  scRows = stockCheckBatches(scLoc);
   var h = '', curSize = null;
   scRows.forEach(function (x, i) {
     if (x.size !== curSize) {
@@ -13084,10 +13109,8 @@ function openStockCheck() {
   });
   if (curSize !== null) h += '</div>';
   h += '<div class="sc-total" id="sc-total"></div>';
-  document.getElementById('sc-body').innerHTML = scRows.length ? h : '<div class="hint">No batches with bottles left.</div>';
+  document.getElementById('sc-body').innerHTML = scRows.length ? h : '<div class="hint">No batches with bottles left' + (scLoc === 'veloz' ? ' at Veloz' : '') + '.</div>';
   scUpdate();
-  document.getElementById('sc-drawer').classList.add('open');
-  document.getElementById('sc-overlay').classList.add('open');
 }
 function closeStockCheck() {
   document.getElementById('sc-drawer').classList.remove('open');
@@ -13119,7 +13142,7 @@ function saveStockCheck() {
   scRows.forEach(function (x, i) {
     var c = scCounted(i);
     if (c == null || c === x.left) return;
-    calls.push({ action: 'createBottleInvEntry', entry: { stage: 'check', date: date, size: x.size, flavour: String(x.g.flavour).toLowerCase(), bottling: x.g.key, qty: c - x.left, notes: 'stock check' } });
+    calls.push({ action: 'createBottleInvEntry', entry: { stage: scLoc === 'veloz' ? 'check-veloz' : 'check', date: date, size: x.size, flavour: String(x.g.flavour).toLowerCase(), bottling: x.g.key, qty: c - x.left, notes: scLoc === 'veloz' ? 'stock check: Veloz' : 'stock check' } });
   });
   if (!calls.length) { closeStockCheck(); alert('Everything matches, nothing to correct.'); return; }
   var btn = document.getElementById('sc-save');
