@@ -13074,7 +13074,12 @@ function stockCheckBatches(loc) {
   // Batches that still have bottles, plus the ones from the last 45 days.
   var cut = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10);
   return out.filter(function (x) { return x.left > 0 || String(x.g.date) >= cut; })
-    .sort(function (a, b) { return a.size === b.size ? String(a.g.date).localeCompare(String(b.g.date)) : (a.size < b.size ? 1 : -1); });
+    .sort(function (a, b) {
+      if (a.size !== b.size) return a.size < b.size ? 1 : -1;
+      var fa = bivFlavourRank(a.g.flavour), fb = bivFlavourRank(b.g.flavour);   // v310: one heading per flavour + size
+      if (fa !== fb) return fa - fb;
+      return String(a.g.date).localeCompare(String(b.g.date));
+    });
 }
 var scRows = [];
 function openStockCheck() {
@@ -13098,9 +13103,10 @@ function renderStockCheckRows() {
   scRows = stockCheckBatches(scLoc);
   var h = '', curSize = null;
   scRows.forEach(function (x, i) {
-    if (x.size !== curSize) {
+    var head = x.size + '|' + String(x.g.flavour).toLowerCase();
+    if (head !== curSize) {
       if (curSize !== null) h += '</div>';
-      curSize = x.size;
+      curSize = head;
       h += '<div class="form-section"><div class="form-section-title">' + esc(productName(x.g.flavour) + ' · ' + x.size) + '</div>';
     }
     h += '<div class="sc-row"><div class="sc-name"><span class="biv-btl-id">' + esc(bivBottlingName(x.g)) + '</span><div class="sc-sub">' + esc(fmtDate(x.g.date)) + ' · app: ' + fmtNum(x.left) + '</div></div>'
