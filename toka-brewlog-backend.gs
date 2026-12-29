@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '88 (free bottles per order line)';
+var VERSION = '89 (top-up sugar per litre in the recipe)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -1520,7 +1520,7 @@ function setSyrupRecipe_(r) {
 }
 // Brew recipe ratios (Daily operations > Planned batches): hotPct, starterPct,
 // teaPerL, sugarPerL, steep, perBoil. Empty = the app's defaults.
-var BREW_RECIPE_KEYS_ = ['hotPct', 'starterPct', 'teaPerL', 'sugarPerL', 'steep', 'perBoil'];
+var BREW_RECIPE_KEYS_ = ['hotPct', 'starterPct', 'teaPerL', 'sugarPerL', 'steep', 'perBoil', 'topupSugarPerL'];   // topupSugarPerL (v89): sugar g/L for a CB top-up
 function getBrewRecipe_() {
   try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('BREW_RECIPE') || '{}') || {}; }
   catch (e) { return {}; }

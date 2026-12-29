@@ -14317,11 +14317,11 @@ function todayInfSection() {
 // setBrewRecipe), so every device uses the same one. brewRecipeShared is what
 // the backend returned; until it has one, a recipe saved on this device
 // earlier (toka_brew_recipe) is used and pushed up once.
-var BREW_RECIPE_KEYS = ['hotPct', 'starterPct', 'teaPerL', 'sugarPerL', 'steep', 'perBoil'];
+var BREW_RECIPE_KEYS = ['hotPct', 'starterPct', 'teaPerL', 'sugarPerL', 'steep', 'perBoil', 'topupSugarPerL'];   // topupSugarPerL (v313): sugar for a CB top-up
 var brewRecipeShared = null;
 function brewRecipeHasValues(o) { return !!o && BREW_RECIPE_KEYS.some(function (k) { return o[k] !== '' && o[k] != null && !isNaN(parseFloat(o[k])); }); }
 function getBrewRecipe() {
-  var d = { hotPct: HOT_FRACTION * 100, starterPct: STARTER_FRACTION * 100, teaPerL: TEA_G_PER_L, sugarPerL: SUGAR_G_PER_L, steep: 5, perBoil: LITRES_PER_BOIL };
+  var d = { hotPct: HOT_FRACTION * 100, starterPct: STARTER_FRACTION * 100, teaPerL: TEA_G_PER_L, sugarPerL: SUGAR_G_PER_L, steep: 5, perBoil: LITRES_PER_BOIL, topupSugarPerL: 70 };
   var o = null;
   if (brewRecipeHasValues(brewRecipeShared)) o = brewRecipeShared;
   else { try { var s = lsGet('toka_brew_recipe'); if (s) o = JSON.parse(s) || null; } catch (e) {} }
@@ -14374,6 +14374,7 @@ function recipePanelHtml() {
   h += field('Sugar', 'sugarPerL', 'g / L', '1');
   h += field('Steep time', 'steep', 'min', '1');
   h += field('Batch size per boil', 'perBoil', 'L', '1');
+  h += field('Sugar for a CB top-up', 'topupSugarPerL', 'g / L', '1');
   h += '</div>';
   h += '</div>';
   return h;
@@ -15768,11 +15769,13 @@ function batchOutSinceL(b, since, sinceT) {
   return n;
 }
 // Sweet tea for L litres, from the brew recipe (no SCOBY in a top-up).
+// Sugar: its own amount for a top-up (v313, default 70 g / L), not the brew's.
 function topupCalc(L) {
   var r = getBrewRecipe();
   var nonStarter = Math.max(1, 100 - (parseFloat(r.starterPct) || 0));
   var hot = L * Math.min(1, (parseFloat(r.hotPct) || 0) / nonStarter);
-  return { tea: (parseFloat(r.teaPerL) || 0) * L, sugar: (parseFloat(r.sugarPerL) || 0) * L, hot: hot, cold: Math.max(0, L - hot) };
+  var sug = parseFloat(r.topupSugarPerL); if (isNaN(sug)) sug = 70;
+  return { tea: (parseFloat(r.teaPerL) || 0) * L, sugar: sug * L, hot: hot, cold: Math.max(0, L - hot) };
 }
 function openTopup(u) {
   var b = findBatch(u); if (!b) return;
@@ -15799,7 +15802,7 @@ function topupFormHtml(b, list, defL) {
   var nowL = esc(fmtNum(Math.round(batchRemainingL(b) * 10) / 10));
   var h = '<div class="trace-title">Top up ' + esc(b.id) + '</div>'
     + '<div class="sc-loc" style="margin-top:10px"><button type="button" id="tu-mode-add" class="on" onclick="setTopupMode(\'add\')">top up</button><button type="button" id="tu-mode-discard" onclick="setTopupMode(\'discard\')">discarded</button></div>'
-    + '<div class="trace-sub" id="tu-sub-add">Fresh sweet tea, same recipe as a normal brew. It adds to what\u2019s left in the tank (now ' + nowL + ' L).</div>'
+    + '<div class="trace-sub" id="tu-sub-add">Fresh sweet tea: same recipe as a normal brew, but with ' + esc(fmtNum(getBrewRecipe().topupSugarPerL)) + ' g sugar per litre (change it under Recipe in a planned brew). It adds to what\u2019s left in the tank (now ' + nowL + ' L).</div>'
     + '<div class="trace-sub" id="tu-sub-discard" style="display:none">Kombucha poured away, not used for anything else. It comes off what\u2019s left in the tank (now ' + nowL + ' L), and the next top-up suggests replacing it.</div>'
     + '<div class="plan-field-row"><label class="plan-field-label">Date</label><div class="plan-field-input"><input type="date" id="tu-date" value="' + esc(todayISO()) + '" /></div></div>'
     + '<div class="plan-field-row"><label class="plan-field-label" id="tu-l-label">Sweet tea added</label><div class="plan-field-input plan-vol-inline"><input type="number" min="0" step="any" id="tu-l" value="' + esc(defL) + '" oninput="topupRecalc()" /><span class="plan-vol-unit">L</span></div></div>'
