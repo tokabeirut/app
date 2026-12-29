@@ -26,7 +26,7 @@ var READINGS_SHEET = 'Labo';
 var PRODUCTION_SHEET = 'Production timeline';
 var DAILY_OPS_SHEET = 'Daily operations';
 
-var VERSION = '87 (raptlog tab: Rapt log)';
+var VERSION = '88 (free bottles per order line)';
 
 var HEADERS = [
   'batch_pk', 'batch_id', 'creation_date', 'vessel', 'total_l',
@@ -693,7 +693,7 @@ var SALES_SHEET = 'Sales';
 var SALES_LINES_SHEET = 'Sales lines';
 var CUSTOMERS_SHEET = 'Customers';
 var ORDER_HEADERS = ['order_pk', 'invoice_no', 'order_date', 'customer_fk', 'customer_name', 'channel', 'paid', 'paid_date', 'deduct_stock', 'notes', 'complimentary', 'delivery', 'delivery_fee', 'shopify_order', 'courier_ref', 'courier_status', 'free_kind', 'payment', 'payout_date', 'delivered_by'];   // delivered_by (v84): '' = Veloz (default for a delivery), 'us' = delivered by toka itself   // payout_date: cash on delivery — the day Veloz paid it out to toka   // payment: how the customer pays — whish, cash, veloz (cash on delivery, Veloz pays out later), transfer   // free_kind (complimentary orders): 'complimentary' (a client) or 'sample' (a prospect)   // delivery_fee: paid to the courier, not toka revenue
-var LINE_HEADERS = ['line_pk', 'order_fk', 'size', 'flavour', 'qty', 'unit_price', 'bottling', 'manual_price'];   // bottling: the batch sold (Bottle inventory key "<date>|<bottle IDs>"), empty = any
+var LINE_HEADERS = ['line_pk', 'order_fk', 'size', 'flavour', 'qty', 'unit_price', 'bottling', 'manual_price', 'free'];   // free (v88): 'yes' = complimentary bottles on a paid order (price 0, they leave stock as consumed)   // bottling: the batch sold (Bottle inventory key "<date>|<bottle IDs>"), empty = any
 var CUSTOMER_HEADERS = ['customer_pk', 'name', 'alias', 'type', 'contact_person', 'phone', 'email', 'address', 'area', 'reorder_days', 'notes', 'created_date', 'reached_out'];   // reached_out: date we last reached out about a reorder
 
 function rowFrom_(obj, ncols, map) {
@@ -899,7 +899,7 @@ function readAllOrders_() {
   var lines = {};
   readSheetObjects_(getSalesLinesSheet_(), 'line_pk').forEach(function (l) {
     var k = String(l.order_fk);
-    (lines[k] = lines[k] || []).push({ id: String(l.line_pk), size: String(l.size || ''), flavour: String(l.flavour || ''), qty: l.qty, unitPrice: l.unit_price, bottling: String(l.bottling || ''), manualPrice: truthy_(l.manual_price) });
+    (lines[k] = lines[k] || []).push({ id: String(l.line_pk), size: String(l.size || ''), flavour: String(l.flavour || ''), qty: l.qty, unitPrice: l.unit_price, bottling: String(l.bottling || ''), manualPrice: truthy_(l.manual_price), free: truthy_(l.free) });
   });
   return readSheetObjects_(osh, 'order_pk').map(function (o) {
     return {
@@ -955,7 +955,7 @@ function saveOrder_(o, customer) {
     var lsh = getSalesLinesSheet_(), lmap = headerMap_(lsh), ln = lsh.getLastColumn();
     deleteRowsWhere_(lsh, 'order_fk', o.id);
     var lrows = (o.lines || []).map(function (l) {
-      return rowFrom_({ line_pk: l.id || Utilities.getUuid(), order_fk: o.id, size: l.size || '', flavour: l.flavour || '', qty: l.qty, unit_price: l.unitPrice, bottling: l.bottling || '', manual_price: l.manualPrice ? 'yes' : '' }, ln, lmap);
+      return rowFrom_({ line_pk: l.id || Utilities.getUuid(), order_fk: o.id, size: l.size || '', flavour: l.flavour || '', qty: l.qty, unit_price: l.unitPrice, bottling: l.bottling || '', manual_price: l.manualPrice ? 'yes' : '', free: l.free ? 'yes' : '' }, ln, lmap);
     });
     if (lrows.length) lsh.getRange(lsh.getLastRow() + 1, 1, lrows.length, ln).setValues(lrows);
 
@@ -963,9 +963,11 @@ function saveOrder_(o, customer) {
     deleteRowsWhere_(ish, 'order_fk', o.id);
     if (o.deductStock) {
       var irows = (o.lines || []).filter(function (l) { return parseFloat(l.qty) > 0; }).map(function (l) {
-        // Complimentary bottles were given away, not sold: they leave the stock as 'consumed'.
-        return buildBottleInvRow_({ id: Utilities.getUuid(), stage: o.complimentary ? 'consumed' : 'sold', date: o.date || '', size: invSizeLabel_(l.size), flavour: l.flavour || '',
-          bottling: l.bottling || '', qty: -Math.abs(parseFloat(l.qty) || 0), notes: (o.complimentary ? (o.freeKind === 'sample' ? 'sample: ' : 'complimentary: ') : 'sold: ') + (o.invoiceNo ? o.invoiceNo + ((o.customerLabel || o.customerName) ? ' · ' + (o.customerLabel || o.customerName) : '') : (o.customerLabel || o.customerName || '')), auto: true, orderId: o.id }, inN, imap);
+        // Complimentary bottles were given away, not sold: they leave the stock as 'consumed'
+        // (a whole complimentary order, or a free line on a paid order, v88).
+        var giftL = o.complimentary || !!l.free;
+        return buildBottleInvRow_({ id: Utilities.getUuid(), stage: giftL ? 'consumed' : 'sold', date: o.date || '', size: invSizeLabel_(l.size), flavour: l.flavour || '',
+          bottling: l.bottling || '', qty: -Math.abs(parseFloat(l.qty) || 0), notes: (giftL ? (o.complimentary && o.freeKind === 'sample' ? 'sample: ' : 'complimentary: ') : 'sold: ') + (o.invoiceNo ? o.invoiceNo + ((o.customerLabel || o.customerName) ? ' · ' + (o.customerLabel || o.customerName) : '') : (o.customerLabel || o.customerName || '')), auto: true, orderId: o.id }, inN, imap);
       });
       if (irows.length) ish.getRange(ish.getLastRow() + 1, 1, irows.length, inN).setValues(irows);
     }
