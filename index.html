@@ -14537,6 +14537,7 @@ function savePlannedBrewCard(pid) {
     }
     delete planBrewUnsaved[pid];
     planBrewOriginal[pid] = clonePlan(p);
+    lsSet('toka_brew_open_' + pid, '0');   // v316: saved → the box folds in
     renderToday();
     setSyncStatus('live', 'connected \u00b7 google sheets');
   });
@@ -14852,6 +14853,7 @@ function savePlannedInfusionCard(pid) {
     }
     delete planInfUnsaved[pid];
     planInfOriginal[pid] = clonePlan(p);
+    lsSet('toka_planinf_open_' + pid, '0');   // v316: saved → the box folds in
     renderToday();
     setSyncStatus('live', 'connected \u00b7 google sheets');
   });
