@@ -1887,8 +1887,10 @@
   .o-paid-date { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; gap: 10px; margin-top: 8px; padding-left: 28px; }
   .o-paid-date label { margin: 0; }
   .o-paid-date input { width: auto; }
-  .o-deliv-row { display: -webkit-flex; display: flex; gap: 12px; }
+  .o-deliv-row { display: -webkit-flex; display: flex; gap: 12px; -webkit-align-items: stretch; align-items: stretch; }
   .o-deliv-row .form-group { -webkit-flex: 1 1 0; flex: 1 1 0; min-width: 0; }
+  /* v314: boxes on one line even when a label wraps to two lines */
+  .o-deliv-row .form-group { display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; -webkit-justify-content: flex-end; justify-content: flex-end; }
   .biv-labels .biv-stat-row.biv-labels-total { margin-top: 14px; border-top: 1px solid var(--ink-faint); padding-top: 12px; }
   .biv-labels-total .biv-stat-val { font-size: 1.1em; font-weight: 500; }
 /* checkbox / option labels read as sentences: keep them lowercase */
@@ -12391,6 +12393,23 @@ function bivMoveChanged() {
   var m = BIV_MOVES.filter(function (x) { return x[0] === mv; })[0];
   if (m) document.getElementById('biv-mv-notes').placeholder = m[2];
 }
+// v315: after "+ Add", the form keeps what was just added (movement, date,
+// size, flavour, batch) for the rest of this session (not saved: a reload
+// starts from the defaults again). Quantity, notes and extra batches clear.
+var bivLastAdd = null;
+function bivRememberAdd() {
+  bivLastAdd = { move: val('biv-move'), date: val('biv-mv-date'), size: val('biv-mv-size'), flavour: val('biv-mv-flavour'), batch: val('biv-mv-batch') };
+}
+function bivRestoreLastAdd() {
+  var L = bivLastAdd; if (!L) return;
+  function setIf(id, v) { var el = document.getElementById(id); if (!el || v == null || v === '') return false; var had = el.value; el.value = v; if (el.tagName === 'SELECT' && el.value !== v) { el.value = had; return false; } return true; }
+  if (setIf('biv-move', L.move)) bivMoveChanged();
+  setIf('biv-mv-date', L.date);
+  setIf('biv-mv-size', L.size);
+  setIf('biv-mv-flavour', L.flavour);
+  bivConsumedPickChanged();
+  setIf('biv-mv-batch', L.batch);   // stays on the oldest batch if that one has no bottles left
+}
 function bivAddMovement() {
   var mv = val('biv-move');
   var size = val('biv-mv-size');
@@ -12416,6 +12435,7 @@ function bivAddMovement() {
     setSyncStatus('saving', 'saving\u2026');
     (function next(i) {
       if (i >= parts.length) {
+        bivRememberAdd();
         document.getElementById('biv-mv-qty').value = ''; document.getElementById('biv-mv-notes').value = ''; document.getElementById('biv-mv-splits').innerHTML = '';
         setSyncStatus('live', 'connected \u00b7 google sheets'); loadBottleInventory(); return;
       }
@@ -12440,6 +12460,7 @@ function bivAddMovement() {
   setSyncStatus('saving', 'saving…');
   apiPost(body, function (err, res) {
     if (err || !res || !res.ok) { setSyncStatus('error', 'save failed'); alert('Could not save. Check your connection and try again.'); return; }
+    bivRememberAdd();
     document.getElementById('biv-mv-qty').value = ''; document.getElementById('biv-mv-notes').value = '';
     setSyncStatus('live', 'connected · google sheets');
     loadBottleInventory();
@@ -13047,7 +13068,7 @@ function renderBottleInventory() {
     + '<div class="biv-top"><div class="biv-top-main">' + bivKpisHtml() + shopStockLineHtml() + '</div><div class="biv-top-side">' + bivAddFormsHtml() + '</div></div>'
     + searchBoxHtml('biv-search', bivQuery, 'setBivQuery', 'search movements: batch, customer, invoice, notes…')
     + '<div id="biv-log">' + bivLogTableHtml() + '</div>';   // label count moved to Supply inventory
-  try { bivMoveChanged(); } catch (e) {}   // show the fields of the default movement (consumed)
+  try { bivMoveChanged(); bivRestoreLastAdd(); } catch (e) {}   // show the fields of the default movement (consumed), or of the last one added (v315)
   scheduleShopStockPush();
 }
 // Label count (front + back pairs). Every bottle filled from the start date
